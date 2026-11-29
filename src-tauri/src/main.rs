@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use settings::Settings;
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::Mutex,
     time::{Duration, Instant},
@@ -418,8 +419,11 @@ async fn apply_tool(
     {
         return Err("当前团队已变更，请刷新后重试".into());
     }
-    let needs_models =
-        tool.catalog || model.is_some() || matches!(tool.id, "claude-desktop" | "hermes");
+    // Codex needs the list to replace a default model that dlazy does not serve.
+    let needs_models = tool.catalog
+        || model.is_some()
+        || tool.config() == "codex"
+        || matches!(tool.id, "claude-desktop" | "hermes");
     let models = if needs_models {
         eligible(&state, tool, &key).await?
     } else {
@@ -564,27 +568,78 @@ async fn list_tools(state: State<'_, Desktop>) -> Reply<Vec<ToolStatus>> {
 #[tauri::command]
 fn launch_tool(state: State<'_, Desktop>, tool_id: String) -> Reply<()> {
     let tool = tools::find(&tool_id).map_err(message)?;
-    let config = state.dir.join("agy.env");
-    let use_config = tool.id == "agy" && config.is_file();
-    tools::launch(
-        tool,
-        &state.home,
-        &state.dir,
-        use_config.then_some(config.as_path()),
-    )
-    .map_err(message)
+    if tool.config() == "codex" {
+        let _file_lock = lock_config(&state.dir).map_err(message)?;
+        if files::Backup::load(&journal(&state.dir, tool))
+            .map_err(message)?
+            .is_some()
+        {
+            adapters::sync_codex_login(&state.home, &state.dir).map_err(message)?;
+        }
+    }
+    let env_file = launch_env(&state.home, &state.dir, tool);
+    tools::launch(tool, &state.home, &state.dir, env_file.as_deref()).map_err(message)
+}
+
+/// How many seconds ago each running tool started, keyed by tool id.
+#[tauri::command]
+async fn running_tools(state: State<'_, Desktop>) -> Reply<HashMap<&'static str, u64>> {
+    let home = state.home.clone();
+    tauri::async_runtime::spawn_blocking(move || tools::running(&home))
+        .await
+        .map_err(|_| "无法检测正在运行的工具".to_string())
+}
+
+/// Closes the running tool and starts it again. Returns whether the running copy was closed;
+/// command-line tools are opened in a new terminal next to the old one.
+#[tauri::command]
+async fn restart_tool(state: State<'_, Desktop>, tool_id: String) -> Reply<bool> {
+    let tool = tools::find(&tool_id).map_err(message)?;
+    let (home, dir) = (state.home.clone(), state.dir.clone());
+    if tool.config() == "codex" {
+        let _file_lock = lock_config(&dir).map_err(message)?;
+        if files::Backup::load(&journal(&dir, tool))
+            .map_err(message)?
+            .is_some()
+        {
+            adapters::sync_codex_login(&home, &dir).map_err(message)?;
+        }
+    }
+    blocking(move || {
+        let env_file = launch_env(&home, &dir, tool);
+        tools::restart(tool, &home, &dir, env_file.as_deref())
+    })
+    .await
+}
+
+/// The file a connected terminal tool's environment is read from when it starts.
+fn launch_env(home: &Path, dir: &Path, tool: tools::Tool) -> Option<PathBuf> {
+    match tool.id {
+        "agy" => Some(dir.join("agy.env")).filter(|file| file.is_file()),
+        // Only a connection dlazy made: the user's own Gemini setup is left to Gemini CLI.
+        "gemini" => files::Backup::load(&journal(dir, tool))
+            .ok()
+            .flatten()
+            .map(|_| adapters::gemini_env(home)),
+        _ => None,
+    }
+}
+
+fn page_url(base: &str, page: &str, locale: &str) -> Reply<String> {
+    let locale = if settings::supported_locale(locale) { locale } else { "en" };
+    Ok(match page {
+        "manage" => format!("{base}/manage/api-keys"),
+        "home" => format!("{base}/{locale}"),
+        "download" => format!("{base}/{locale}/desktop"),
+        "docs" => format!("{base}/{locale}/docs/desktop"),
+        _ => tools::find(page).map_err(message)?.url.into(),
+    })
 }
 
 #[tauri::command]
-fn open_page(state: State<'_, Desktop>, page: String) -> Reply<()> {
-    let url = match page.as_str() {
-        "manage" => format!("{}/manage/api-keys", state.base),
-        "home" => state.base.clone(),
-        "download" => format!("{}/desktop", state.base),
-        "docs" => format!("{}/docs/desktop", state.base),
-        _ => tools::find(&page).map_err(message)?.url.into(),
-    };
-    open::that_detached(url).map_err(|_| "无法打开系统浏览器".into())
+fn open_page(state: State<'_, Desktop>, page: String, locale: String) -> Reply<()> {
+    open::that_detached(page_url(&state.base, &page, &locale)?)
+        .map_err(|_| "无法打开系统浏览器".into())
 }
 
 /// The caller's own requests over the last day and the team balance, for the tray panel.
@@ -619,14 +674,21 @@ fn set_settings(app: AppHandle, state: State<'_, Desktop>, settings: Settings) -
         .save(&state.dir)
         .map_err(|_| "无法保存设置".to_string())?;
     *state.settings.lock().expect("settings lock") = settings.clone();
+    if settings.language != "system" {
+        tray::set_language(&app, &settings.language);
+    }
     notify(&app, SETTINGS, &settings);
     Ok(())
 }
 
 /// The pages know which language "follow the system" comes down to, and the tray menu follows.
 #[tauri::command]
-fn tray_language(app: AppHandle, english: bool) {
-    tray::set_language(&app, english);
+fn tray_language(app: AppHandle, state: State<'_, Desktop>, locale: String) {
+    if settings::supported_locale(&locale)
+        && state.settings.lock().expect("settings lock").language == "system"
+    {
+        tray::set_language(&app, &locale);
+    }
 }
 
 #[tauri::command]
@@ -716,11 +778,11 @@ async fn export_session(
     state: State<'_, Desktop>,
     tool: String,
     path: String,
-    english: bool,
+    locale: String,
 ) -> Reply<String> {
     let (home, dir) = (state.home.clone(), state.dir.clone());
     blocking(move || {
-        let file = sessions::export(&dir, &downloads(&home), &tool, &path, english)?;
+        let file = sessions::export(&dir, &downloads(&home), &tool, &path, &locale)?;
         Ok(file.display().to_string())
     })
     .await
@@ -736,7 +798,9 @@ async fn resume_session(state: State<'_, Desktop>, tool: String, path: String) -
     let (home, dir) = (state.home.clone(), state.dir.clone());
     blocking(move || {
         let (id, project) = sessions::resumable(&dir, &tool, &path)?;
-        tools::resume(tools::find(&tool)?, &id, &project, &home, &dir)
+        let tool = tools::find(&tool)?;
+        let env_file = launch_env(&home, &dir, tool);
+        tools::resume(tool, &id, &project, &home, &dir, env_file.as_deref())
     })
     .await
 }
@@ -819,7 +883,10 @@ async fn save_mcp(
 
 #[tauri::command]
 async fn delete_mcp(state: State<'_, Desktop>, name: String) -> Reply<()> {
-    editing(&state, move |home, dir| library::delete_mcp(home, dir, &name)).await
+    editing(&state, move |home, dir| {
+        library::delete_mcp(home, dir, &name)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -889,12 +956,18 @@ async fn create_skill(
 
 #[tauri::command]
 async fn save_skill(state: State<'_, Desktop>, name: String, content: String) -> Reply<()> {
-    editing(&state, move |_, dir| library::save_skill(dir, &name, &content)).await
+    editing(&state, move |_, dir| {
+        library::save_skill(dir, &name, &content)
+    })
+    .await
 }
 
 #[tauri::command]
 async fn delete_skill(state: State<'_, Desktop>, name: String) -> Reply<()> {
-    editing(&state, move |home, dir| library::delete_skill(home, dir, &name)).await
+    editing(&state, move |home, dir| {
+        library::delete_skill(home, dir, &name)
+    })
+    .await
 }
 
 fn main() {
@@ -906,9 +979,14 @@ fn main() {
         .setup(|app| {
             let desktop = Desktop::new(app.path().app_local_data_dir()?)?;
             updater::settle(&desktop.dir);
-            let english = desktop.settings.lock().expect("settings lock").language == "en";
+            let language = desktop
+                .settings
+                .lock()
+                .expect("settings lock")
+                .language
+                .clone();
             app.manage(desktop);
-            tray::setup(app, english)?;
+            tray::setup(app, &language)?;
             // After an unattended update the new copy stays in the tray, where the old one was.
             if !std::env::args().any(|arg| arg == updater::BACKGROUND) {
                 tray::show_main(app.handle());
@@ -936,6 +1014,8 @@ fn main() {
             restore_tool,
             list_tools,
             launch_tool,
+            running_tools,
+            restart_tool,
             open_page,
             activity,
             get_settings,
@@ -989,6 +1069,24 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn marketing_links_follow_the_desktop_locale() {
+        let base = "https://dlazy.example";
+        assert_eq!(
+            page_url(base, "docs", "zh-TW").unwrap(),
+            format!("{base}/zh-TW/docs/desktop")
+        );
+        assert_eq!(
+            page_url(base, "download", "ja").unwrap(),
+            format!("{base}/ja/desktop")
+        );
+        assert_eq!(page_url(base, "home", "system").unwrap(), format!("{base}/en"));
+        assert_eq!(
+            page_url(base, "manage", "fr").unwrap(),
+            format!("{base}/manage/api-keys")
+        );
+    }
 
     #[test]
     fn a_tool_defaults_to_the_newest_model_of_its_own_maker() {

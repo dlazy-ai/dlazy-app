@@ -1,6 +1,7 @@
 import { ArrowUpRight, BookOpen, Download, RefreshCw } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { saveSettings, usePreferences, useT, type Language, type Settings as Saved } from "./i18n";
+import { saveSettings, usePreferences, useT, type Settings as Saved } from "./i18n";
+import { LOCALE_LABELS, type Language } from "./locales";
 import { Button, Select, Switch, cx } from "./ui";
 import { checkUpdate, installUpdate, useUpdate } from "./updates";
 
@@ -50,17 +51,17 @@ export function Settings({ page, report }: { page: (id: string) => void; report:
   const state: ReactNode = swapping
     ? t("正在安装，完成后 dlazy 会自动重新打开…", "Installing. dlazy reopens by itself when it is done…")
     : update.install === "downloading"
-      ? t(`正在下载 v${latest ?? ""}… ${percent}%`, `Downloading v${latest ?? ""}… ${percent}%`)
+      ? t.format("正在下载 v{0}… {1}%", "Downloading v{0}… {1}%", latest ?? "", percent)
       : update.phase === "checking"
         ? t("正在检查…", "Checking…")
         : latest
           ? !status.installable
-            ? t(`发现新版本 v${latest}。这份安装无法自行更新，请到下载页获取。`, `Version ${latest} is out. This copy cannot update itself, so get it from the download page.`)
+            ? t.format("发现新版本 v{0}。这份安装无法自行更新，请到下载页获取。", "Version {0} is out. This copy cannot update itself, so get it from the download page.", latest)
             : status.ready
-              ? t(`新版本 v${latest} 已下载完成，重新启动后生效。`, `Version ${latest} is downloaded. It takes effect after a restart.`)
+              ? t.format("新版本 v{0} 已下载完成，重新启动后生效。", "Version {0} is downloaded. It takes effect after a restart.", latest)
               : arriving
-                ? t(`正在后台下载 v${latest}… ${percent}%`, `Downloading v${latest} in the background… ${percent}%`)
-                : t(`发现新版本 v${latest}（${megabytes(status.size)}）。`, `Version ${latest} is out (${megabytes(status.size)}).`)
+                ? t.format("正在后台下载 v{0}… {1}%", "Downloading v{0} in the background… {1}%", latest, percent)
+                : t.format("发现新版本 v{0}（{1}）。", "Version {0} is out ({1}).", latest, megabytes(status.size))
           : update.phase === "none"
             ? t("已是最新版本。", "You have the latest version.")
             : null;
@@ -68,9 +69,9 @@ export function Settings({ page, report }: { page: (id: string) => void; report:
   return (
     <div className="animate-fade-up">
       <div className="mb-8">
-        <p className="eyebrow">Settings</p>
+        <p className="eyebrow">{t("设置", "Settings")}</p>
         <h1 className="mt-3 font-display text-[34px] font-bold leading-[1.1] tracking-tight">
-          {t("系统", "App")} <span className="font-pixel font-normal tracking-normal text-primary">{t("设置", "settings")}</span>
+          {t("系统设置", "App settings")}
         </h1>
         <p className="mt-3 max-w-xl text-[15px] leading-6 text-ash-600">{t("选择界面语言，决定 dlazy 怎样保持最新。", "Choose the language of the app and how dlazy keeps itself up to date.")}</p>
       </div>
@@ -87,8 +88,7 @@ export function Settings({ page, report }: { page: (id: string) => void; report:
                 disabled={saving}
                 options={[
                   { value: "system", label: t("跟随系统", "Same as the system") },
-                  { value: "zh", label: "简体中文" },
-                  { value: "en", label: "English" },
+                  ...Object.entries(LOCALE_LABELS).map(([value, label]) => ({ value, label })),
                 ]}
                 onChange={(language) => void save({ ...settings, language: language as Language })}
               />
@@ -101,7 +101,7 @@ export function Settings({ page, report }: { page: (id: string) => void; report:
         <h2 className="label mb-2 px-1">{t("软件更新", "Updates")}</h2>
         <div className={CARD}>
           <Row
-            title={t(`当前版本 v${version || status?.current || "–"}`, `Version ${version || status?.current || "–"}`)}
+            title={t.format("当前版本 v{0}", "Version {0}", version || status?.current || "–")}
             text={
               <>
                 {state}

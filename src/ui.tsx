@@ -207,7 +207,7 @@ export function Select({ label, value, options, onChange, placeholder, search, d
               <input
                 autoFocus
                 name="filter"
-                aria-label={t(`搜索${label}`, `Search ${label}`)}
+                aria-label={t.format("搜索{0}", "Search {0}", label)}
                 placeholder={t("搜索", "Search")}
                 value={query}
                 onChange={(event) => {

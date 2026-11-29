@@ -221,6 +221,11 @@ fn dotenv(raw: &str, updates: &[(&str, &str)], removed: &[&str]) -> String {
     format!("{}\n", kept.join("\n"))
 }
 
+/// The `.env` file Gemini CLI reads its connection from.
+pub fn gemini_env(home: &Path) -> PathBuf {
+    dir(home, "GEMINI_CLI_HOME", ".").join(".gemini/.env")
+}
+
 /// The folder OpenCode keeps its settings, instructions and skills in.
 pub fn opencode_dir(home: &Path) -> PathBuf {
     let folder = dir(home, "OPENCODE_CONFIG_DIR", ".");
@@ -343,20 +348,15 @@ impl Plan<'_> {
             )?]),
             "codex" => {
                 let codex = dir(home, "CODEX_HOME", ".codex");
-                // Only read: the ChatGPT sign-in stays exactly as it is.
-                let login = files::read(&codex.join("auth.json"))
-                    .ok()
-                    .flatten()
-                    .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-                    .is_some_and(|auth| auth["tokens"].is_object());
+                let login = codex_signed_in(&codex);
                 Ok(vec![toml(codex.join("config.toml"), |root| {
-                    codex_config(root, &openai, key, forced, login)
+                    codex_config(root, &openai, key, forced, login, models)
                 })?])
             }
             "gemini" => {
                 let path = dir(home, "GEMINI_CLI_HOME", ".").join(".gemini");
                 Ok(vec![
-                    edit(path.join(".env"), |raw| {
+                    edit(gemini_env(home), |raw| {
                         let mut values = vec![
                             ("GOOGLE_GEMINI_BASE_URL", gemini.as_str()),
                             ("GEMINI_API_KEY", key),
@@ -384,17 +384,15 @@ impl Plan<'_> {
                 ])
             }
             "claude-desktop" => claude_desktop(home, &anthropic, key, models, forced),
-            "opencode" => {
-                Ok(vec![data(opencode_config(home), |root| {
-                    fresh(
-                        node(root, "provider")?,
-                        "dlazy",
-                        json!({ "npm": "@ai-sdk/openai-compatible", "name": "dlazy", "options": { "baseURL": openai, "apiKey": key }, "models": model_map }),
-                    )?;
-                    root["model"] = json!(format!("dlazy/{}", default.context("缺少模型")?));
-                    Ok(())
-                })?])
-            }
+            "opencode" => Ok(vec![data(opencode_config(home), |root| {
+                fresh(
+                    node(root, "provider")?,
+                    "dlazy",
+                    json!({ "npm": "@ai-sdk/openai-compatible", "name": "dlazy", "options": { "baseURL": openai, "apiKey": key }, "models": model_map }),
+                )?;
+                root["model"] = json!(format!("dlazy/{}", default.context("缺少模型")?));
+                Ok(())
+            })?]),
             "openclaw" => {
                 let path = dir(home, "OPENCLAW_CONFIG_PATH", ".");
                 let path = if path == home.join(".") {
@@ -720,15 +718,90 @@ impl Plan<'_> {
     }
 }
 
-/// `login` tells whether a ChatGPT sign-in is stored beside the config.
+/// Whether `auth.json` in `codex` holds a ChatGPT sign-in that still works. Only read: the
+/// sign-in stays exactly as it is.
+///
+/// A stored sign-in alone is not enough. Once its token has expired and can no longer be
+/// renewed, `requires_openai_auth` makes the ChatGPT app stop at its sign-in page and never
+/// send a request to dlazy, so only a token that has not expired counts.
+fn codex_signed_in(codex: &Path) -> bool {
+    codex_auth_usable(
+        files::read(&codex.join("auth.json"))
+            .ok()
+            .flatten()
+            .as_deref(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs()),
+    )
+}
+
+fn codex_auth_usable(raw: Option<&str>, now: u64) -> bool {
+    use base64::Engine;
+    let Some(auth) = raw.and_then(|raw| serde_json::from_str::<Value>(raw).ok()) else {
+        return false;
+    };
+    let expires = auth["tokens"]["access_token"]
+        .as_str()
+        .and_then(|token| token.split('.').nth(1))
+        .and_then(|claims| {
+            base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(claims.trim_end_matches('='))
+                .ok()
+        })
+        .and_then(|claims| serde_json::from_slice::<Value>(&claims).ok())
+        .and_then(|claims| claims["exp"].as_u64());
+    expires.is_some_and(|exp| exp > now)
+}
+
+/// Brings `requires_openai_auth` of an applied dlazy provider in line with the ChatGPT
+/// sign-in as it is now, right before Codex or the ChatGPT app starts. A sign-in can expire
+/// after the key was applied, and one made later should show again. `records` holds the
+/// restore records, which keep counting the file as untouched.
+pub fn sync_codex_login(home: &Path, records: &Path) -> Result<()> {
+    let codex = dir(home, "CODEX_HOME", ".codex");
+    let login = codex_signed_in(&codex);
+    files::amend(records, &codex.join("config.toml"), false, &|raw| {
+        let mut doc: DocumentMut = raw
+            .parse()
+            .map_err(|_| anyhow::anyhow!("TOML 格式无效，原配置已保留"))?;
+        if let Some(dlazy) = doc
+            .get_mut("model_providers")
+            .and_then(|providers| providers.get_mut("dlazy"))
+            .and_then(Item::as_table_like_mut)
+        {
+            match login {
+                true => dlazy.insert("requires_openai_auth", value(true)),
+                false => dlazy.remove("requires_openai_auth"),
+            };
+        }
+        Ok(doc.to_string())
+    })
+}
+
+/// `login` tells whether a working ChatGPT sign-in is stored beside the config.
 fn codex_config(
     root: &mut Table,
     openai: &str,
     key: &str,
     forced: Option<&str>,
     login: bool,
+    models: &[Model],
 ) -> Result<()> {
     root.insert("model_provider", value("dlazy"));
+    // Without a model Codex asks for its own built-in default, which dlazy may not serve, so
+    // a model dlazy does not offer is swapped for the first one it does. dlazy accepts bare
+    // OpenAI ids as well as `openai/` ones.
+    let offered = |id: &str| {
+        models
+            .iter()
+            .any(|m| m.id == id || m.id.strip_prefix("openai/") == Some(id))
+    };
+    let usable = |item: Option<&Item>| item.and_then(Item::as_str).is_some_and(offered);
+    // Codex knows the bare OpenAI ids and warns about missing model details for the others.
+    let fallback = models
+        .first()
+        .map(|m| m.id.strip_prefix("openai/").unwrap_or(&m.id));
     let mut fields = vec![
         ("name", value("dlazy")),
         ("base_url", value(openai)),
@@ -748,6 +821,13 @@ fn codex_config(
         if root.contains_key("review_model") {
             root.insert("review_model", value(model));
         }
+    } else if let Some(model) = fallback {
+        if !usable(root.get("model")) {
+            root.insert("model", value(model));
+        }
+        if root.contains_key("review_model") && !usable(root.get("review_model")) {
+            root.insert("review_model", value(model));
+        }
     }
     // An active profile overrides the top-level provider and model.
     let profile = root
@@ -763,8 +843,11 @@ fn codex_config(
         if active.contains_key("model_provider") {
             active.insert("model_provider", value("dlazy"));
         }
-        if let Some(model) = forced.filter(|_| active.contains_key("model")) {
-            active.insert("model", value(model));
+        if active.contains_key("model") {
+            let keep = forced.is_none() && usable(active.get("model"));
+            if let Some(model) = forced.or(fallback).filter(|_| !keep) {
+                active.insert("model", value(model));
+            }
         }
     }
     Ok(())
@@ -1005,8 +1088,108 @@ mod tests {
             "sk-dl-fixture",
             forced,
             login,
+            &[],
         )?;
         Ok(doc.to_string())
+    }
+
+    fn auth(exp: u64) -> String {
+        use base64::Engine;
+        let claims =
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(format!("{{\"exp\":{exp}}}"));
+        json!({ "auth_mode": "chatgpt", "tokens": { "access_token": format!("h.{claims}.s"), "refresh_token": "r" } }).to_string()
+    }
+
+    #[test]
+    fn codex_swaps_a_default_model_dlazy_does_not_serve() -> Result<()> {
+        let served = |id: &str| Model {
+            id: id.into(),
+            ..model()
+        };
+        let models = [
+            served("openai/gpt-fixture-2"),
+            served("openai/gpt-fixture-1"),
+        ];
+        let run = |before: &str| -> Result<DocumentMut> {
+            let mut doc: DocumentMut = before.parse()?;
+            codex_config(
+                doc.as_table_mut(),
+                "https://dlazy.com/v1",
+                "k",
+                None,
+                false,
+                &models,
+            )?;
+            Ok(doc)
+        };
+        assert_eq!(run("")?["model"].as_str(), Some("gpt-fixture-2"));
+        assert_eq!(
+            run("model = \"gpt-unknown\"")?["model"].as_str(),
+            Some("gpt-fixture-2")
+        );
+        // A bare OpenAI id that dlazy serves is kept as it is.
+        assert_eq!(
+            run("model = \"gpt-fixture-1\"")?["model"].as_str(),
+            Some("gpt-fixture-1")
+        );
+        let doc = run("profile = \"p\"\n[profiles.p]\nmodel = \"gpt-unknown\"\n")?;
+        assert_eq!(
+            doc["profiles"]["p"]["model"].as_str(),
+            Some("gpt-fixture-2")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn codex_counts_only_a_sign_in_that_has_not_expired() {
+        assert!(codex_auth_usable(Some(&auth(2_000)), 1_000));
+        assert!(!codex_auth_usable(Some(&auth(1_000)), 2_000));
+        assert!(!codex_auth_usable(Some("{\"OPENAI_API_KEY\":\"sk\"}"), 0));
+        assert!(!codex_auth_usable(
+            Some("{\"tokens\":{\"access_token\":\"opaque\"}}"),
+            0
+        ));
+        assert!(!codex_auth_usable(None, 0));
+    }
+
+    #[test]
+    fn launch_drops_and_restores_the_sign_in_flag_without_a_conflict() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (home, records) = (dir.path().join("home"), dir.path().join("records"));
+        let folder = home.join(".codex");
+        std::fs::create_dir_all(&folder)?;
+        std::fs::create_dir_all(&records)?;
+        if std::env::var_os("CODEX_HOME").is_some() {
+            return Ok(());
+        }
+        let config = folder.join("config.toml");
+        let before = "model = 'gpt-existing'\n";
+        std::fs::write(&config, before)?;
+        let applied = codex(before, None, true)?;
+        let journal = records.join("restore-codex.json");
+        files::Backup::apply(
+            &journal,
+            "k".into(),
+            "t".into(),
+            None,
+            vec![(config.clone(), Some(before.into()), applied)],
+        )?;
+
+        std::fs::write(folder.join("auth.json"), auth(1))?;
+        sync_codex_login(&home, &records)?;
+        let now = std::fs::read_to_string(&config)?;
+        assert!(!now.contains("requires_openai_auth"));
+        assert!(now.contains("experimental_bearer_token"));
+        assert!(!files::Backup::load(&journal)?.unwrap().conflict()?);
+
+        std::fs::write(folder.join("auth.json"), auth(u64::MAX / 2))?;
+        sync_codex_login(&home, &records)?;
+        assert!(std::fs::read_to_string(&config)?.contains("requires_openai_auth = true"));
+        files::Backup::load(&journal)?
+            .unwrap()
+            .restore(&journal, false)?;
+        assert_eq!(std::fs::read_to_string(&config)?, before);
+        Ok(())
     }
 
     #[test]

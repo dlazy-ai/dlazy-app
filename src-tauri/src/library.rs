@@ -171,8 +171,18 @@ pub fn write_instruction(home: &Path, app: &Path, tool: &str, content: &str) -> 
                 .map(|entry| entry.path())
                 .collect();
             kept.sort_by_key(|path| {
-                let stamp = path.file_stem().and_then(|name| name.to_str()).unwrap_or("");
-                std::cmp::Reverse(stamp.rsplit('-').next().unwrap_or("").parse::<i64>().unwrap_or(0))
+                let stamp = path
+                    .file_stem()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("");
+                std::cmp::Reverse(
+                    stamp
+                        .rsplit('-')
+                        .next()
+                        .unwrap_or("")
+                        .parse::<i64>()
+                        .unwrap_or(0),
+                )
             });
             for old in kept.iter().skip(BACKUPS) {
                 let _ = fs::remove_file(old);
@@ -392,7 +402,11 @@ fn encode(tool: &str, spec: &Spec, entry: &mut Map<String, Value>) {
             }
         }
         "gemini" => {
-            let key = if spec.kind == "http" { "httpUrl" } else { "url" };
+            let key = if spec.kind == "http" {
+                "httpUrl"
+            } else {
+                "url"
+            };
             entry.insert(key.into(), json!(spec.url));
         }
         _ => {
@@ -537,10 +551,7 @@ fn put(tool: &str, raw: &str, name: &str, spec: Option<&Spec>) -> Result<String>
     let mut doc = document(raw)?;
     let top = doc.as_table_mut();
     let Some(spec) = spec else {
-        let Some(servers) = top
-            .get_mut("mcp_servers")
-            .and_then(Item::as_table_like_mut)
-        else {
+        let Some(servers) = top.get_mut("mcp_servers").and_then(Item::as_table_like_mut) else {
             return Ok(raw.to_string());
         };
         if servers.remove(name).is_none() {
@@ -1164,9 +1175,12 @@ mod tests {
         delete_mcp(home, app, "acme2").unwrap();
         let all = mcp(home, app).unwrap();
         assert_eq!(all.servers.len(), 1);
-        assert!(servers_in("claude", &fs::read_to_string(home.join(".claude.json")).unwrap())
-            .unwrap()
-            .is_empty());
+        assert!(servers_in(
+            "claude",
+            &fs::read_to_string(home.join(".claude.json")).unwrap()
+        )
+        .unwrap()
+        .is_empty());
     }
 
     #[test]
@@ -1210,12 +1224,19 @@ mod tests {
         toggle_skill(home, app, "review", "claude", true).unwrap();
         toggle_skill(home, app, "review", "claude", true).unwrap();
         let linked = home.join(".claude/skills/review");
-        assert!(fs::symlink_metadata(&linked).unwrap().file_type().is_symlink());
+        assert!(fs::symlink_metadata(&linked)
+            .unwrap()
+            .file_type()
+            .is_symlink());
         assert!(linked.join(SKILL).is_file());
 
         // A skill the tool has by itself is moved in and linked back.
         let own = home.join(".codex/skills/notes");
-        files::write(&own.join(SKILL), Some("---\ndescription: Takes notes\n---\nbody")).unwrap();
+        files::write(
+            &own.join(SKILL),
+            Some("---\ndescription: Takes notes\n---\nbody"),
+        )
+        .unwrap();
         files::write(&own.join("extra/a.txt"), Some("a")).unwrap();
         assert!(toggle_skill(home, app, "notes", "claude", true).is_err());
         assert!(toggle_skill(home, app, "notes", "codex", false).is_err());
@@ -1226,9 +1247,15 @@ mod tests {
         let all = skills(home, app).unwrap();
         let row = |name: &str| all.skills.iter().find(|row| row.name == name).unwrap();
         assert_eq!(row("review").description, "Reviews: code");
-        assert_eq!(row("review").states, ["linked", "none", "none", "none", "none"]);
+        assert_eq!(
+            row("review").states,
+            ["linked", "none", "none", "none", "none"]
+        );
         assert_eq!(row("notes").description, "Takes notes");
-        assert_eq!(row("notes").states, ["none", "linked", "none", "none", "none"]);
+        assert_eq!(
+            row("notes").states,
+            ["none", "linked", "none", "none", "none"]
+        );
         assert!(row("notes").stored);
         assert!(skill_text(home, app, "notes").unwrap().ends_with("body"));
 

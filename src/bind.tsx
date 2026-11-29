@@ -69,7 +69,7 @@ export function BindDialog({ tools, session, orgId, keys, loading, switchTeam, s
           expired(message);
           return;
         }
-        next[tool.id] = t.say(message);
+        next[tool.id] = message;
       }
       setResults({ ...next });
     }
@@ -109,7 +109,7 @@ export function BindDialog({ tools, session, orgId, keys, loading, switchTeam, s
       footer={
         finished ? (
           <>
-            <p className="mr-auto text-[13px] text-ash-600">{failures ? t(`${succeeded} 个已接入，${failures} 个未成功。`, `${succeeded} connected, ${failures} failed.`) : t(`${succeeded} 个工具已接入，重新启动工具后生效。`, `${succeeded} tools connected. Restart them for it to take effect.`)}</p>
+            <p className="mr-auto text-[13px] text-ash-600">{failures ? t.format("{0} 个已接入，{1} 个未成功。", "{0} connected, {1} failed.", succeeded, failures) : t.format("{0} 个工具已接入，重新启动工具后生效。", "{0} tools connected. Restart them for it to take effect.", succeeded)}</p>
             <Button size="md" variant="primary" onClick={close}>
               {t("完成", "Done")}
             </Button>
@@ -120,7 +120,7 @@ export function BindDialog({ tools, session, orgId, keys, loading, switchTeam, s
               {t("取消", "Cancel")}
             </Button>
             <Button size="md" variant="primary" loading={working} disabled={!key || loading || !chosen.length} onClick={() => void submit()}>
-              {working ? t("正在写入…", "Writing…") : t(`开始绑定（${chosen.length}）`, `Connect ${chosen.length}`)}
+              {working ? t("正在写入…", "Writing…") : t.format("开始绑定（{0}）", "Connect {0}", chosen.length)}
             </Button>
           </>
         )
@@ -153,7 +153,7 @@ export function BindDialog({ tools, session, orgId, keys, loading, switchTeam, s
           </Field>
         </div>
 
-        <Field label={t(`本机可绑定的工具 · ${rows.length}`, `Tools on this computer · ${rows.length}`)}>
+        <Field label={t.format("本机可绑定的工具 · {0}", "Tools on this computer · {0}", rows.length)}>
           {rows.length ? (
             <ul className="scrollbar-thin grid max-h-72 grid-cols-2 gap-2 overflow-y-auto max-[640px]:grid-cols-1">
               {rows.map((tool) => {
@@ -182,8 +182,8 @@ export function BindDialog({ tools, session, orgId, keys, loading, switchTeam, s
                       <ToolIcon tool={tool} small />
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-medium">{tool.name}</span>
-                        <span className={cx("block truncate text-xs", failed ? "text-destructive" : "text-ash-500")} title={failed ? result : undefined}>
-                          {failed ? result : result === "done" ? t("已接入", "Connected") : result === "working" ? t("正在写入…", "Writing…") : tool.applied ? t(`已接入 · ${tool.applied.key_name}`, `Connected · ${tool.applied.key_name}`) : t.displayName(tool.vendor)}
+                        <span className={cx("block truncate text-xs", failed ? "text-destructive" : "text-ash-500")} title={failed ? t.say(result) : undefined}>
+                          {failed ? t.say(result) : result === "done" ? t("已接入", "Connected") : result === "working" ? t("正在写入…", "Writing…") : tool.applied ? t.format("已接入 · {0}", "Connected · {0}", tool.applied.key_name) : t.displayName(tool.vendor)}
                         </span>
                       </span>
                       {result === "working" ? (

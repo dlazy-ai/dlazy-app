@@ -11,8 +11,8 @@ const compact = (value: number) => new Intl.NumberFormat("en-US", { notation: "c
 function ago(iso: string, t: T) {
   const minutes = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
   if (minutes < 1) return t("刚刚", "just now");
-  if (minutes < 60) return t(`${minutes} 分钟前`, `${minutes} min ago`);
-  return t(`${Math.floor(minutes / 60)} 小时前`, `${Math.floor(minutes / 60)} h ago`);
+  if (minutes < 60) return t.format("{0} 分钟前", "{0} min ago", minutes);
+  return t.format("{0} 小时前", "{0} h ago", Math.floor(minutes / 60));
 }
 
 function Figure({ label, value, note }: { label: string; value: string; note?: string }) {
@@ -91,9 +91,9 @@ export function Panel() {
             <section className="mt-3">
               <h2 className="label">{t("近 24 小时 · 我的调用", "Last 24 hours · my requests")}</h2>
               <dl className="mt-1 flex divide-x divide-line-light border-y border-line-light">
-                <Figure label={t("请求", "Requests")} value={activity ? compact(activity.requests) : "—"} note={activity?.failed ? t(`${compact(activity.failed)} 次失败`, `${compact(activity.failed)} failed`) : undefined} />
+                <Figure label={t("请求", "Requests")} value={activity ? compact(activity.requests) : "—"} note={activity?.failed ? t.format("{0} 次失败", "{0} failed", compact(activity.failed)) : undefined} />
                 <Figure label={t("花费", "Spend")} value={activity ? usd(activity.cost) : "—"} />
-                <Figure label="Tokens" value={activity ? compact(activity.tokens) : "—"} />
+                <Figure label={t("Token", "Tokens")} value={activity ? compact(activity.tokens) : "—"} />
               </dl>
               <p className="mt-2 truncate text-xs text-ash-600">
                 {stale ? (
@@ -117,7 +117,7 @@ export function Panel() {
       <footer className="flex h-[52px] shrink-0 items-center gap-1.5 border-t border-line-light bg-ash-100 px-4">
         {tools.length ? (
           <>
-            <span className="mr-auto shrink-0 text-xs text-ash-600">{t(`已接入 ${tools.length} 个工具`, tools.length === 1 ? "1 tool connected" : `${tools.length} tools connected`)}</span>
+            <span className="mr-auto shrink-0 text-xs text-ash-600">{tools.length === 1 ? t("已接入 1 个工具", "1 tool connected") : t.format("已接入 {0} 个工具", "{0} tools connected", tools.length)}</span>
             {shown.map((tool) => (
               <span key={tool.id} title={`${tool.name} · ${tool.applied!.key_name}${tool.applied!.conflict ? t(" · 配置已被外部修改", " · configuration changed elsewhere") : ""}`} className="relative">
                 <ToolIcon tool={tool} small />

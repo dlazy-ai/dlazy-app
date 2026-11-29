@@ -1,23 +1,25 @@
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { rpc } from "./api";
+import { resolveLocale, type Language, type Locale } from "./locales";
+import { translate } from "./translations";
 
-export type Language = "system" | "zh" | "en";
 export type Settings = { auto_update: boolean; language: Language };
+type State = { settings: Settings; version: string; locale: Locale };
 
-type State = { settings: Settings; version: string; english: boolean };
+const resolve = (language: Language) => resolveLocale(language, navigator.languages?.length ? navigator.languages : [navigator.language]);
+const updateDocumentLanguage = (locale: Locale) => { document.documentElement.lang = locale === "zh" ? "zh-CN" : locale; };
 
-/** `system` follows the language of the computer: Chinese stays Chinese, everything else reads English. */
-const resolve = (language: Language) => (language === "system" ? !navigator.language.toLowerCase().startsWith("zh") : language === "en");
-
-let state: State = { settings: { auto_update: true, language: "system" }, version: "", english: resolve("system") };
+let state: State = { settings: { auto_update: true, language: "system" }, version: "", locale: resolve("system") };
 const listeners = new Set<() => void>();
 
-function apply(next: Partial<State> & { settings: Settings }) {
-  const english = resolve(next.settings.language);
-  // The tray menu is drawn by the app, not by a page, so it is told separately.
-  if (english !== state.english || !state.version) void rpc("tray_language", { english }).catch(() => {});
-  state = { ...state, ...next, english };
-  document.documentElement.lang = english ? "en" : "zh-CN";
+function apply(settings: Settings, version = state.version) {
+  const locale = resolve(settings.language);
+  // The OS menu handles explicit choices. The main webview resolves system preferences.
+  if (settings.language === "system" && location.hash !== "#panel" && (locale !== state.locale || state.settings.language !== "system" || !state.version)) {
+    void rpc("tray_language", { locale }).catch(() => {});
+  }
+  state = { settings, version, locale };
+  updateDocumentLanguage(locale);
   listeners.forEach((listener) => listener());
 }
 
@@ -29,11 +31,20 @@ function subscribe(listener: () => void) {
 }
 
 // Sent to every window when the settings are saved in one of them.
-window.addEventListener("dlazy:settings", (event) => apply({ settings: (event as CustomEvent<Settings>).detail }));
+let receivedSettingsEvent = false;
+window.addEventListener("dlazy:settings", (event) => {
+  receivedSettingsEvent = true;
+  apply((event as CustomEvent<Settings>).detail);
+});
+window.addEventListener("languagechange", () => {
+  if (state.settings.language === "system") apply(state.settings);
+});
 rpc<Settings & { version: string }>("get_settings")
-  .then(({ version, ...settings }) => apply({ settings, version }))
+  .then(({ version, ...settings }) => {
+    apply(receivedSettingsEvent ? state.settings : settings, version);
+  })
   .catch(() => {});
-document.documentElement.lang = state.english ? "en" : "zh-CN";
+updateDocumentLanguage(state.locale);
 
 /** The saved settings and the version of this copy of the app. */
 export function usePreferences() {
@@ -48,6 +59,7 @@ export const saveSettings = (settings: Settings) => rpc("set_settings", { settin
 const EXACT: Record<string, string> = {
   "API Key 格式不正确": "The API key is not in a valid format",
   "Antigravity 的 dlazy 启动配置已存在": "Antigravity already has a dlazy launch profile",
+  "工具的启动设置不存在": "The tool’s launch settings were not found",
   "Antigravity 的启动设置不存在": "Antigravity's launch settings were not found",
   "Claude Desktop 中已存在 dlazy 配置": "Claude Desktop already has a dlazy configuration",
   "Claude Desktop 的直连模式仅支持 Claude 模型": "Claude Desktop's direct mode only works with Claude models",
@@ -111,6 +123,7 @@ const EXACT: Record<string, string> = {
   "无法把会话移到回收站": "Could not move the session to the bin",
   "无法把技能链接到工具": "Could not link the skill into the tool",
   "无法检测本机工具": "Could not look for tools on this computer",
+  "无法检测正在运行的工具": "Could not detect running tools",
   "无法清空回收站": "Could not empty the bin",
   "无法识别登录状态": "Could not tell whether you are signed in",
   "无法识别的 MCP 服务类型": "This type of MCP server is not recognised",
@@ -184,33 +197,41 @@ const PATTERN: [RegExp, string][] = [
   [/^配置文件不可安全编辑：(.+)$/, "The configuration file cannot be edited safely: $1"],
 ];
 
-function part(message: string): string {
-  const exact = EXACT[message];
-  if (exact) return exact;
+function say(locale: Locale, message: string): string {
+  if (locale === "zh") return message;
+  const exact = Object.hasOwn(EXACT, message) ? EXACT[message] : undefined;
+  if (exact) return translate(locale, message, exact);
+  // Errors can include context from a local tool or filesystem. Keep the original detail.
   for (const [pattern, english] of PATTERN) {
     const match = pattern.exec(message);
-    if (match) return english.replace("$1", () => part(match[1] ?? ""));
+    if (match) return translate(locale, message, english).replace("$1", () => say(locale, match[1]));
   }
-  return message;
+  return message.includes(": ") ? message.split(": ").map((part) => say(locale, part)).join(": ") : message;
 }
 
-/** A failure is a chain, `what failed: why`, and each link is translated on its own. */
-const say = (message: string) => EXACT[message] ?? message.split(": ").map(part).join(": ");
-
 /** Company names the app spells in Chinese. */
-const NAMES: Record<string, string> = { 腾讯: "Tencent", 智谱: "Zhipu", 团队: "Team" };
+const NAMES: Record<string, readonly [string, string]> = { 腾讯: ["腾讯", "Tencent"], 智谱: ["智谱", "Zhipu"], 团队: ["团队", "Team"] };
 
 export type T = ((zh: string, en: string) => string) & {
-  english: boolean;
-  /** A message from the app, in the language of the page. */
+  locale: Locale;
+  format: (zh: string, en: string, ...values: (string | number)[]) => string;
   say: (message: string) => string;
   displayName: (name: string) => string;
 };
 
-const ZH: T = Object.assign((zh: string) => zh, { english: false, say: (message: string) => message, displayName: (name: string) => name });
-const EN: T = Object.assign((_: string, en: string) => en, { english: true, say, displayName: (name: string) => NAMES[name] ?? name });
+function translator(locale: Locale): T {
+  const t = (zh: string, en: string) => translate(locale, zh, en);
+  return Object.assign(t, {
+    locale,
+    format: (zh: string, en: string, ...values: (string | number)[]) =>
+      t(zh, en).replace(/\{(\d+)\}/g, (match, index) => values[index] === undefined ? match : String(values[index])),
+    say: (message: string) => say(locale, message),
+    displayName: (name: string) => Object.hasOwn(NAMES, name) ? t(...NAMES[name]) : name,
+  });
+}
 
-/** `t("中文", "English")` picks the copy for the chosen language. */
+/** Pick the text for the locale shared by the main window and the tray panel. */
 export function useT(): T {
-  return useSyncExternalStore(subscribe, () => state.english) ? EN : ZH;
+  const locale = useSyncExternalStore(subscribe, () => state.locale);
+  return useMemo(() => translator(locale), [locale]);
 }

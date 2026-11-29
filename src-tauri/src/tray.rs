@@ -47,24 +47,31 @@ struct Labels {
     quit: MenuItem<tauri::Wry>,
 }
 
-fn labels(english: bool) -> (&'static str, &'static str) {
-    if english {
-        ("Open dlazy", "Quit")
-    } else {
-        ("打开 dlazy", "退出")
+fn labels(locale: &str) -> (&'static str, &'static str) {
+    match locale {
+        "zh" => ("打开 dlazy", "退出"),
+        "zh-TW" => ("開啟 dlazy", "結束"),
+        "ja" => ("dlazy を開く", "終了"),
+        "ko" => ("dlazy 열기", "종료"),
+        "ru" => ("Открыть dlazy", "Выйти"),
+        "es" => ("Abrir dlazy", "Salir"),
+        "fr" => ("Ouvrir dlazy", "Quitter"),
+        "de" => ("dlazy öffnen", "Beenden"),
+        "pt" => ("Abrir dlazy", "Sair"),
+        _ => ("Open dlazy", "Quit"),
     }
 }
 
-pub fn set_language(app: &AppHandle, english: bool) {
+pub fn set_language(app: &AppHandle, locale: &str) {
     let Some(menu) = app.try_state::<Labels>() else {
         return;
     };
-    let (open, quit) = labels(english);
+    let (open, quit) = labels(locale);
     let _ = menu.open.set_text(open);
     let _ = menu.quit.set_text(quit);
 }
 
-pub fn setup(app: &App, english: bool) -> tauri::Result<()> {
+pub fn setup(app: &App, locale: &str) -> tauri::Result<()> {
     let panel = WebviewWindowBuilder::new(app, PANEL, WebviewUrl::App("index.html#panel".into()))
         .title("dlazy")
         .inner_size(WIDTH, HEIGHT)
@@ -83,7 +90,7 @@ pub fn setup(app: &App, english: bool) -> tauri::Result<()> {
     let panel = panel.focusable(false);
     panel.build()?;
 
-    let (open, quit) = labels(english);
+    let (open, quit) = labels(locale);
     let open = MenuItem::with_id(app, "open", open, true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", quit, true, None::<&str>)?;
     let mut tray = TrayIconBuilder::with_id("dlazy")

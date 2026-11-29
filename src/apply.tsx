@@ -85,7 +85,7 @@ export function ApplyDialog({ tool, peer, session, orgId, keys, loading, switchT
         if (cancelled) return;
         setModels([]);
         if (signedOut(String(reason))) failed(String(reason));
-        else setError(t.say(String(reason)));
+        else setError(String(reason));
       });
     return () => {
       cancelled = true;
@@ -103,11 +103,11 @@ export function ApplyDialog({ tool, peer, session, orgId, keys, loading, switchT
       setWorking(false);
       // Replacing a key restores the old configuration first, so the list is read again.
       failed(String(reason));
-      if (!signedOut(String(reason))) setError(t.say(String(reason)));
+      if (!signedOut(String(reason))) setError(String(reason));
     }
   }
 
-  const title = before ? t(`更换 ${tool.name}`, `Change ${tool.name}`) : t(`接入 ${tool.name}`, `Connect ${tool.name}`);
+  const title = before ? t.format("更换 {0}", "Change {0}", tool.name) : t.format("接入 {0}", "Connect {0}", tool.name);
   const lead = <ToolIcon tool={tool} />;
   const dismiss = () => {
     if (!working) close();
@@ -136,7 +136,7 @@ export function ApplyDialog({ tool, peer, session, orgId, keys, loading, switchT
   const notes = [
     tool.select_in_tool && t("接入后，请在工具自己的模型菜单里选择 dlazy 提供的模型。", "Afterwards, pick a dlazy model from the tool's own model menu."),
     tool.id === "agy" && t("接入后，请用这里的「启动」按钮打开 Antigravity CLI。", "Afterwards, open Antigravity CLI with the Launch button here."),
-    peer && t(`${tool.name} 和 ${peer.name} 共用同一份配置，接入后两者同时生效。`, `${tool.name} and ${peer.name} read the same configuration, so both are connected at once.`),
+    peer && t.format("{0} 和 {1} 共用同一份配置，接入后两者同时生效。", "{0} and {1} read the same configuration, so both are connected at once.", tool.name, peer.name),
     t("重新启动工具后生效，随时可以一键恢复原样。", "Takes effect after you restart the tool. One click restores it at any time."),
   ].filter((note): note is string => !!note);
 
@@ -223,7 +223,7 @@ export function ApplyDialog({ tool, peer, session, orgId, keys, loading, switchT
         </ul>
         {error && (
           <p role="alert" className="selectable rounded-lg bg-destructive/[0.08] px-3 py-2 text-[13px] leading-5 text-destructive">
-            {error}
+            {t.say(error)}
           </p>
         )}
       </div>

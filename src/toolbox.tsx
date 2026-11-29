@@ -14,14 +14,37 @@ type Props = {
   refresh: () => Promise<void>;
   /** Opens a tool's official page in the browser. */
   page: (id: string) => void;
-  launch: (tool: Tool) => void;
+  launch: (tool: Tool, action: "launch" | "restart") => void;
+  /** The tool is running with the configuration from before a change. */
+  stale: (tool: Tool) => boolean;
   /** The action the window is busy with, e.g. `launch:claude`. */
   busy: string;
   host: Host;
 };
 
+/** Starts the tool, or restarts it when the running copy still has the configuration from before a change. */
+export function LaunchButton({ tool, stale, busy, act, variant = "ghost" }: { tool: Tool; stale: boolean; busy: string; act: (action: "launch" | "restart") => void; variant?: "ghost" | "secondary" }) {
+  const t = useT();
+  return stale ? (
+    <Button
+      variant={variant}
+      icon={<RefreshCw aria-hidden="true" />}
+      loading={busy === `restart:${tool.id}`}
+      disabled={!!busy}
+      title={t.format("{0} 正在运行，还在用修改前的配置。重启后生效。", "{0} is running with the configuration from before the change. Restart it for the change to take effect.", tool.name)}
+      onClick={() => act("restart")}
+    >
+      {t("重启", "Restart")}
+    </Button>
+  ) : (
+    <Button variant={variant} icon={<Play aria-hidden="true" />} loading={busy === `launch:${tool.id}`} disabled={!!busy} onClick={() => act("launch")}>
+      {t("启动", "Launch")}
+    </Button>
+  );
+}
+
 /** What is installed on this computer and at which version, and how to install the rest. */
-export function Toolbox({ tools, refresh, page, launch, busy, host }: Props) {
+export function Toolbox({ tools, refresh, page, launch, stale, busy, host }: Props) {
   const t = useT();
   const [versions, setVersions] = useState<Installed[]>();
   const [checking, setChecking] = useState(false);
@@ -50,7 +73,7 @@ export function Toolbox({ tools, refresh, page, launch, busy, host }: Props) {
 
   return (
     <>
-      <PageHead eyebrow="Tools" title={t("本机工具", "Tools on this")} accent={t("管理", "computer")} text={t("查看本机装了哪些 AI 编程工具、各是什么版本；还没装的，照着官方命令一条就能装上。", "See which AI coding tools are on this computer and at which version. For the rest, one official command installs each.")}>
+      <PageHead eyebrow={t("工具", "Tools")} title={t("本机工具管理", "Manage local tools")} text={t("查看本机装了哪些 AI 编程工具、各是什么版本；还没装的，照着官方命令一条就能装上。", "See which AI coding tools are on this computer and at which version. For the rest, one official command installs each.")}>
         <Figures
           rows={[
             [t("已安装", "Installed"), tools ? tools.filter((tool) => tool.installed).length : "–"],
@@ -69,7 +92,7 @@ export function Toolbox({ tools, refresh, page, launch, busy, host }: Props) {
       {!tools ? (
         <Loading label={t("正在检测本机工具", "Looking for tools on this computer")} />
       ) : !shown.length ? (
-        <Empty>{needle ? t(`没有找到“${search.trim()}”。`, `Nothing found for "${search.trim()}".`) : t("没有可用的工具。", "No tools available.")}</Empty>
+        <Empty>{needle ? t.format("没有找到“{0}”。", "Nothing found for \"{0}\".", search.trim()) : t("没有可用的工具。", "No tools available.")}</Empty>
       ) : (
         <>
           {installed.length > 0 && (
@@ -97,9 +120,7 @@ export function Toolbox({ tools, refresh, page, launch, busy, host }: Props) {
                         <Button variant="ghost" icon={<ArrowUpRight aria-hidden="true" />} disabled={!!busy} onClick={() => page(tool.id)}>
                           {t("官方页面", "Official page")}
                         </Button>
-                        <Button icon={<Play aria-hidden="true" />} loading={busy === `launch:${tool.id}`} disabled={!!busy} onClick={() => launch(tool)}>
-                          {t("启动", "Launch")}
-                        </Button>
+                        <LaunchButton tool={tool} stale={stale(tool)} busy={busy} act={(action) => launch(tool, action)} variant="secondary" />
                       </div>
                     </li>
                   );

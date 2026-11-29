@@ -130,21 +130,45 @@ const TEXT_LIMIT: usize = 20_000;
 const TITLE_LIMIT: usize = 80;
 
 fn now() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
 }
 
 /// Milliseconds since 1970 of an RFC 3339 time such as `2026-11-29T08:00:00.123Z`.
 fn instant(text: &str) -> Option<i64> {
     let b = text.as_bytes();
-    if b.len() < 19 || !b[..19].is_ascii() || b[4] != b'-' || b[7] != b'-' || !matches!(b[10], b'T' | b't' | b' ') || b[13] != b':' || b[16] != b':' {
+    if b.len() < 19
+        || !b[..19].is_ascii()
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || !matches!(b[10], b'T' | b't' | b' ')
+        || b[13] != b':'
+        || b[16] != b':'
+    {
         return None;
     }
     let num = |from: usize, to: usize| -> Option<i64> {
         let part = &text[from..to];
-        part.bytes().all(|c| c.is_ascii_digit()).then(|| part.parse().ok()).flatten()
+        part.bytes()
+            .all(|c| c.is_ascii_digit())
+            .then(|| part.parse().ok())
+            .flatten()
     };
-    let (year, month, day, hour, minute, second) = (num(0, 4)?, num(5, 7)?, num(8, 10)?, num(11, 13)?, num(14, 16)?, num(17, 19)?);
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 60 {
+    let (year, month, day, hour, minute, second) = (
+        num(0, 4)?,
+        num(5, 7)?,
+        num(8, 10)?,
+        num(11, 13)?,
+        num(14, 16)?,
+        num(17, 19)?,
+    );
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 60
+    {
         return None;
     }
     let mut rest = &text[19..];
@@ -160,12 +184,20 @@ fn instant(text: &str) -> Option<i64> {
         [] | [b'Z' | b'z'] => 0,
         [sign @ (b'+' | b'-'), zone @ ..] if zone.is_ascii() && zone.len() >= 4 => {
             let zone = &rest[1..];
-            let minutes = zone[..2].parse::<i64>().ok()? * 60 + zone[zone.len() - 2..].parse::<i64>().ok()?;
-            if *sign == b'-' { -minutes } else { minutes }
+            let minutes =
+                zone[..2].parse::<i64>().ok()? * 60 + zone[zone.len() - 2..].parse::<i64>().ok()?;
+            if *sign == b'-' {
+                -minutes
+            } else {
+                minutes
+            }
         }
         _ => return None,
     };
-    Some((days(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second - offset * 60) * 1000 + millis)
+    Some(
+        (days(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second - offset * 60) * 1000
+            + millis,
+    )
 }
 
 /// Days since 1970-01-01 in the Gregorian calendar.
@@ -180,16 +212,27 @@ fn days(year: i64, month: i64, day: i64) -> i64 {
 /// `2026-11-29 08:00 UTC`.
 fn stamp(millis: i64) -> String {
     let seconds = millis.div_euclid(1000);
-    let (date, clock) = (seconds.div_euclid(86_400) + 719_468, seconds.rem_euclid(86_400));
+    let (date, clock) = (
+        seconds.div_euclid(86_400) + 719_468,
+        seconds.rem_euclid(86_400),
+    );
     let era = date.div_euclid(146_097);
     let of_era = date - era * 146_097;
     let of_year_base = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
     let of_year = of_era - (365 * of_year_base + of_year_base / 4 - of_year_base / 100);
     let shifted = (5 * of_year + 2) / 153;
     let day = of_year - (153 * shifted + 2) / 5 + 1;
-    let month = if shifted < 10 { shifted + 3 } else { shifted - 9 };
+    let month = if shifted < 10 {
+        shifted + 3
+    } else {
+        shifted - 9
+    };
     let year = of_year_base + era * 400 + i64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02} {:02}:{:02} UTC", clock / 3600, clock % 3600 / 60)
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02} UTC",
+        clock / 3600,
+        clock % 3600 / 60
+    )
 }
 
 /// A string, or nothing when the value has another type. One odd field must not hide a line.
@@ -228,7 +271,9 @@ fn body(content: &RawValue) -> (String, Vec<String>) {
     let mut calls = Vec::new();
     for block in serde_json::from_str::<Vec<Block>>(raw).unwrap_or_default() {
         match block.kind.as_deref() {
-            Some("text" | "input_text" | "output_text") => parts.extend(block.text.filter(|text| !text.trim().is_empty())),
+            Some("text" | "input_text" | "output_text") => {
+                parts.extend(block.text.filter(|text| !text.trim().is_empty()))
+            }
             Some("tool_use") => calls.extend(block.name),
             _ => {}
         }
@@ -239,15 +284,31 @@ fn body(content: &RawValue) -> (String, Vec<String>) {
 /// Text the person typed, as opposed to what the tool put into the conversation for them.
 fn typed(text: &str) -> bool {
     let text = text.trim_start();
-    !text.is_empty() && !text.starts_with('<') && !text.starts_with("Caveat:") && !text.starts_with("[Request interrupted")
+    !text.is_empty()
+        && !text.starts_with('<')
+        && !text.starts_with("Caveat:")
+        && !text.starts_with("[Request interrupted")
 }
 
 /// Blocks a tool adds in the person's name. They are left out when a session is shown.
 fn injected(text: &str) -> bool {
     let text = text.trim_start();
-    ["<system-reminder>", "<local-command-", "<command-name>", "<command-message>", "<task-notification>", "<bash-", "<user-prompt-submit-hook>", "<environment_context>", "<user_instructions>", "<permissions instructions>", "<turn_aborted>", "Caveat: The messages below"]
-        .iter()
-        .any(|start| text.starts_with(start))
+    [
+        "<system-reminder>",
+        "<local-command-",
+        "<command-name>",
+        "<command-message>",
+        "<task-notification>",
+        "<bash-",
+        "<user-prompt-submit-hook>",
+        "<environment_context>",
+        "<user_instructions>",
+        "<permissions instructions>",
+        "<turn_aborted>",
+        "Caveat: The messages below",
+    ]
+    .iter()
+    .any(|start| text.starts_with(start))
 }
 
 fn clip(text: &str, limit: usize) -> String {
@@ -258,11 +319,17 @@ fn clip(text: &str, limit: usize) -> String {
 }
 
 fn headline(text: &str) -> String {
-    clip(&text.split_whitespace().collect::<Vec<_>>().join(" "), TITLE_LIMIT)
+    clip(
+        &text.split_whitespace().collect::<Vec<_>>().join(" "),
+        TITLE_LIMIT,
+    )
 }
 
 fn base_name(path: &str) -> String {
-    Path::new(path).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
+    Path::new(path)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 #[derive(Default)]
@@ -271,12 +338,27 @@ struct Tally {
 }
 
 impl Tally {
-    fn add(&mut self, time: i64, model: &str, input: u64, output: u64, cache_read: u64, cache_write: u64) {
+    fn add(
+        &mut self,
+        time: i64,
+        model: &str,
+        input: u64,
+        output: u64,
+        cache_read: u64,
+        cache_write: u64,
+    ) {
         if input + output + cache_read + cache_write == 0 {
             return;
         }
         let hour = time.div_euclid(3_600_000);
-        let slice = self.slices.entry((hour, model.to_owned())).or_insert_with(|| Slice { hour, model: model.to_owned(), ..Slice::default() });
+        let slice = self
+            .slices
+            .entry((hour, model.to_owned()))
+            .or_insert_with(|| Slice {
+                hour,
+                model: model.to_owned(),
+                ..Slice::default()
+            });
         slice.input += input;
         slice.output += output;
         slice.cache_read += cache_read;
@@ -357,7 +439,15 @@ struct ClaudeUsage {
 /// Lines such as request snapshots are large and carry nothing a session list needs.
 fn claude_line(raw: &[u8]) -> Option<ClaudeLine<'_>> {
     if let Some(rest) = raw.strip_prefix(b"{\"type\":\"") {
-        if ![&b"user\""[..], b"assistant\"", b"custom-title\"", b"summary\""].iter().any(|kind| rest.starts_with(kind)) {
+        if ![
+            &b"user\""[..],
+            b"assistant\"",
+            b"custom-title\"",
+            b"summary\"",
+        ]
+        .iter()
+        .any(|kind| rest.starts_with(kind))
+        {
             return None;
         }
     }
@@ -366,22 +456,29 @@ fn claude_line(raw: &[u8]) -> Option<ClaudeLine<'_>> {
 
 fn scan_claude(path: &Path, agent: bool) -> Result<Option<Session>> {
     let id = if agent {
-        path.parent().and_then(Path::parent).and_then(Path::file_name)
+        path.parent()
+            .and_then(Path::parent)
+            .and_then(Path::file_name)
     } else {
         path.file_stem()
     }
     .map(|name| name.to_string_lossy().into_owned())
     .unwrap_or_default();
-    let (mut custom, mut summary, mut first, mut project, mut model) = (None, None, None::<String>, String::new(), String::new());
+    let (mut custom, mut summary, mut first, mut project, mut model) =
+        (None, None, None::<String>, String::new(), String::new());
     let (mut created, mut updated, mut messages) = (i64::MAX, 0, 0u32);
     // A reply is written several times while it streams. The last copy has the final counts.
     let mut replies: HashMap<String, (i64, String, ClaudeUsage)> = HashMap::new();
     let mut tally = Tally::default();
     lines(path, |raw| {
-        let Some(line) = claude_line(raw) else { return true };
+        let Some(line) = claude_line(raw) else {
+            return true;
+        };
         let time = line.timestamp.as_deref().and_then(instant);
         match line.kind.as_deref() {
-            Some("custom-title") => custom = line.custom_title.filter(|title| !title.trim().is_empty()),
+            Some("custom-title") => {
+                custom = line.custom_title.filter(|title| !title.trim().is_empty())
+            }
             Some("summary") => summary = summary.take().or(line.summary),
             Some(kind @ ("user" | "assistant")) => {
                 if let Some(time) = time {
@@ -391,10 +488,18 @@ fn scan_claude(path: &Path, agent: bool) -> Result<Option<Session>> {
                 if project.is_empty() {
                     project = line.cwd.unwrap_or_default();
                 }
-                let Some(message) = line.message.and_then(|raw| serde_json::from_str::<ClaudeMessage>(raw.get()).ok()) else { return true };
+                let Some(message) = line
+                    .message
+                    .and_then(|raw| serde_json::from_str::<ClaudeMessage>(raw.get()).ok())
+                else {
+                    return true;
+                };
                 if kind == "user" {
                     if !line.sidechain && !line.meta && !line.compact {
-                        let text = message.content.map(|content| body(content).0).unwrap_or_default();
+                        let text = message
+                            .content
+                            .map(|content| body(content).0)
+                            .unwrap_or_default();
                         if typed(&text) {
                             messages += 1;
                             first.get_or_insert_with(|| headline(&text));
@@ -416,7 +521,14 @@ fn scan_claude(path: &Path, agent: bool) -> Result<Option<Session>> {
                 if let Some(usage) = message.usage {
                     let time = time.unwrap_or(updated);
                     if key.is_empty() {
-                        tally.add(time, &name, usage.input_tokens, usage.output_tokens, usage.cache_read_input_tokens, usage.cache_creation_input_tokens);
+                        tally.add(
+                            time,
+                            &name,
+                            usage.input_tokens,
+                            usage.output_tokens,
+                            usage.cache_read_input_tokens,
+                            usage.cache_creation_input_tokens,
+                        );
                     } else {
                         replies.insert(key, (time, name, usage));
                     }
@@ -427,19 +539,38 @@ fn scan_claude(path: &Path, agent: bool) -> Result<Option<Session>> {
         true
     })?;
     for (time, name, usage) in replies.into_values() {
-        tally.add(time, &name, usage.input_tokens, usage.output_tokens, usage.cache_read_input_tokens, usage.cache_creation_input_tokens);
+        tally.add(
+            time,
+            &name,
+            usage.input_tokens,
+            usage.output_tokens,
+            usage.cache_read_input_tokens,
+            usage.cache_creation_input_tokens,
+        );
     }
     let usage = tally.done();
     if id.is_empty() || (messages == 0 && usage.is_empty()) || (!agent && messages == 0) {
         return Ok(None);
     }
-    let title = custom.or(first).or(summary.map(|text| headline(&text))).filter(|title| !title.is_empty()).unwrap_or_else(|| base_name(&project));
+    let title = custom
+        .or(first)
+        .or(summary.map(|text| headline(&text)))
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| base_name(&project));
     Ok(Some(Session {
         tool: "claude".into(),
-        title: if title.is_empty() { id.clone() } else { headline(&title) },
+        title: if title.is_empty() {
+            id.clone()
+        } else {
+            headline(&title)
+        },
         id,
         project,
-        created: if created == i64::MAX { updated } else { created },
+        created: if created == i64::MAX {
+            updated
+        } else {
+            created
+        },
         updated,
         path: path.to_string_lossy().into_owned(),
         messages,
@@ -507,19 +638,34 @@ struct CodexTokens {
 fn codex_line(raw: &[u8]) -> Option<(Option<i64>, String, CodexPayload<'_>)> {
     let line: CodexLine = serde_json::from_slice(raw).ok()?;
     let payload = serde_json::from_str(line.payload?.get()).ok()?;
-    Some((line.timestamp.as_deref().and_then(instant), line.kind?, payload))
+    Some((
+        line.timestamp.as_deref().and_then(instant),
+        line.kind?,
+        payload,
+    ))
 }
 
 fn scan_codex(path: &Path) -> Result<Option<Session>> {
-    let stem = path.file_stem().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let stem = path
+        .file_stem()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
     // The file name ends with the session id.
-    let mut id = stem.char_indices().rev().nth(35).map(|(at, _)| stem[at..].to_owned()).filter(|tail| tail.split('-').count() == 5).unwrap_or_default();
+    let mut id = stem
+        .char_indices()
+        .rev()
+        .nth(35)
+        .map(|(at, _)| stem[at..].to_owned())
+        .filter(|tail| tail.split('-').count() == 5)
+        .unwrap_or_default();
     let (mut first, mut project, mut model) = (None::<String>, String::new(), String::new());
     let (mut created, mut updated, mut messages) = (i64::MAX, 0, 0u32);
     let mut previous = None::<CodexTokens>;
     let mut tally = Tally::default();
     lines(path, |raw| {
-        let Some((time, kind, payload)) = codex_line(raw) else { return true };
+        let Some((time, kind, payload)) = codex_line(raw) else {
+            return true;
+        };
         if let Some(time) = time {
             created = created.min(time);
             updated = updated.max(time);
@@ -539,21 +685,45 @@ fn scan_codex(path: &Path) -> Result<Option<Session>> {
                 }
             }
             ("event_msg", Some("thread_settings_applied")) => {
-                let name = payload.thread_settings.and_then(|raw| serde_json::from_str::<Value>(raw.get()).ok()).and_then(|settings| settings["model"].as_str().map(str::to_owned));
+                let name = payload
+                    .thread_settings
+                    .and_then(|raw| serde_json::from_str::<Value>(raw.get()).ok())
+                    .and_then(|settings| settings["model"].as_str().map(str::to_owned));
                 model = name.unwrap_or(std::mem::take(&mut model));
             }
             ("event_msg", Some("token_count")) => {
-                let Some(total) = payload.info.and_then(|raw| serde_json::from_str::<CodexInfo>(raw.get()).ok()).and_then(|info| info.total_token_usage) else { return true };
+                let Some(total) = payload
+                    .info
+                    .and_then(|raw| serde_json::from_str::<CodexInfo>(raw.get()).ok())
+                    .and_then(|info| info.total_token_usage)
+                else {
+                    return true;
+                };
                 // The file records running totals. A smaller total means the count started over.
-                let base = previous.filter(|before| before.total_tokens <= total.total_tokens).unwrap_or_default();
+                let base = previous
+                    .filter(|before| before.total_tokens <= total.total_tokens)
+                    .unwrap_or_default();
                 previous = Some(total);
                 let input = total.input_tokens.saturating_sub(base.input_tokens);
-                let cached = total.cached_input_tokens.saturating_sub(base.cached_input_tokens).min(input);
-                tally.add(time.unwrap_or(updated), &model, input - cached, total.output_tokens.saturating_sub(base.output_tokens), cached, 0);
+                let cached = total
+                    .cached_input_tokens
+                    .saturating_sub(base.cached_input_tokens)
+                    .min(input);
+                tally.add(
+                    time.unwrap_or(updated),
+                    &model,
+                    input - cached,
+                    total.output_tokens.saturating_sub(base.output_tokens),
+                    cached,
+                    0,
+                );
             }
             ("response_item", Some("message")) => match payload.role.as_deref() {
                 Some("user") => {
-                    let text = payload.content.map(|content| body(content).0).unwrap_or_default();
+                    let text = payload
+                        .content
+                        .map(|content| body(content).0)
+                        .unwrap_or_default();
                     if typed(&text) {
                         messages += 1;
                         first.get_or_insert_with(|| headline(&text));
@@ -574,7 +744,11 @@ fn scan_codex(path: &Path) -> Result<Option<Session>> {
         title: first.unwrap_or_else(|| base_name(&project)),
         id,
         project,
-        created: if created == i64::MAX { updated } else { created },
+        created: if created == i64::MAX {
+            updated
+        } else {
+            created
+        },
         updated,
         path: path.to_string_lossy().into_owned(),
         messages,
@@ -591,14 +765,23 @@ fn scan_codex(path: &Path) -> Result<Option<Session>> {
 /// The session's own fields and its messages, after replaying edits recorded in a `.jsonl` file.
 fn gemini_load(path: &Path) -> Result<(Value, Vec<Value>)> {
     let raw = fs::read(path)?;
-    if path.extension().is_some_and(|extension| extension == "json") {
+    if path
+        .extension()
+        .is_some_and(|extension| extension == "json")
+    {
         let mut root: Value = serde_json::from_slice(&raw)?;
-        let messages = root["messages"].take().as_array().cloned().unwrap_or_default();
+        let messages = root["messages"]
+            .take()
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
         return Ok((root, messages));
     }
     let (mut meta, mut messages) = (serde_json::Map::new(), Vec::<Value>::new());
     for line in raw.split(|byte| *byte == b'\n') {
-        let Ok(Value::Object(mut entry)) = serde_json::from_slice::<Value>(line) else { continue };
+        let Ok(Value::Object(mut entry)) = serde_json::from_slice::<Value>(line) else {
+            continue;
+        };
         if let Some(Value::Object(set)) = entry.remove("$set") {
             for (key, value) in set {
                 if key == "messages" {
@@ -612,9 +795,13 @@ fn gemini_load(path: &Path) -> Result<(Value, Vec<Value>)> {
                 Some(at) => messages.truncate(at),
                 None => messages.clear(),
             }
-        } else if entry.get("id").is_some_and(Value::is_string) && !entry.contains_key("sessionId") {
+        } else if entry.get("id").is_some_and(Value::is_string) && !entry.contains_key("sessionId")
+        {
             let entry = Value::Object(entry);
-            match messages.iter_mut().find(|message| message["id"] == entry["id"]) {
+            match messages
+                .iter_mut()
+                .find(|message| message["id"] == entry["id"])
+            {
                 Some(old) => *old = entry,
                 None => messages.push(entry),
             }
@@ -628,14 +815,20 @@ fn gemini_load(path: &Path) -> Result<(Value, Vec<Value>)> {
 fn gemini_text(content: &Value) -> String {
     match content {
         Value::String(text) => text.clone(),
-        Value::Array(parts) => parts.iter().filter_map(|part| part["text"].as_str().or(part.as_str())).collect::<Vec<_>>().join("\n\n"),
+        Value::Array(parts) => parts
+            .iter()
+            .filter_map(|part| part["text"].as_str().or(part.as_str()))
+            .collect::<Vec<_>>()
+            .join("\n\n"),
         _ => content["text"].as_str().unwrap_or_default().to_owned(),
     }
 }
 
 fn scan_gemini(path: &Path) -> Result<Option<Session>> {
     let (meta, entries) = gemini_load(path)?;
-    let Some(id) = meta["sessionId"].as_str().filter(|id| !id.is_empty()) else { return Ok(None) };
+    let Some(id) = meta["sessionId"].as_str().filter(|id| !id.is_empty()) else {
+        return Ok(None);
+    };
     let (mut first, mut model, mut messages, mut last) = (None::<String>, String::new(), 0u32, 0);
     let mut tally = Tally::default();
     for entry in &entries {
@@ -656,7 +849,14 @@ fn scan_gemini(path: &Path) -> Result<Option<Session>> {
                 }
                 let tokens = |name: &str| entry["tokens"][name].as_u64().unwrap_or(0);
                 let cached = tokens("cached").min(tokens("input"));
-                tally.add(time.unwrap_or(last), &model, tokens("input") - cached, tokens("output") + tokens("thoughts"), cached, 0);
+                tally.add(
+                    time.unwrap_or(last),
+                    &model,
+                    tokens("input") - cached,
+                    tokens("output") + tokens("thoughts"),
+                    cached,
+                    0,
+                );
             }
             _ => {}
         }
@@ -664,9 +864,17 @@ fn scan_gemini(path: &Path) -> Result<Option<Session>> {
     if messages == 0 {
         return Ok(None);
     }
-    let project = path.parent().and_then(Path::parent).and_then(|folder| fs::read_to_string(folder.join(".project_root")).ok()).map(|text| text.trim().to_owned()).unwrap_or_default();
+    let project = path
+        .parent()
+        .and_then(Path::parent)
+        .and_then(|folder| fs::read_to_string(folder.join(".project_root")).ok())
+        .map(|text| text.trim().to_owned())
+        .unwrap_or_default();
     let created = meta["startTime"].as_str().and_then(instant);
-    let updated = meta["lastUpdated"].as_str().and_then(instant).unwrap_or(last);
+    let updated = meta["lastUpdated"]
+        .as_str()
+        .and_then(instant)
+        .unwrap_or(last);
     Ok(Some(Session {
         tool: "gemini".into(),
         id: id.to_owned(),
@@ -690,12 +898,18 @@ fn roots(home: &Path) -> [PathBuf; 3] {
     [
         tools::dir(home, "CLAUDE_CONFIG_DIR", ".claude").join("projects"),
         tools::dir(home, "CODEX_HOME", ".codex").join("sessions"),
-        tools::dir(home, "GEMINI_CLI_HOME", ".").join(".gemini").join("tmp"),
+        tools::dir(home, "GEMINI_CLI_HOME", ".")
+            .join(".gemini")
+            .join("tmp"),
     ]
 }
 
 fn entries(folder: &Path) -> Vec<fs::DirEntry> {
-    fs::read_dir(folder).into_iter().flatten().flatten().collect()
+    fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .collect()
 }
 
 fn ends(path: &Path, extension: &str) -> bool {
@@ -703,12 +917,23 @@ fn ends(path: &Path, extension: &str) -> bool {
 }
 
 fn found(kind: Kind, path: PathBuf, list: &mut Vec<Found>) {
-    let Ok(meta) = fs::metadata(&path) else { return };
+    let Ok(meta) = fs::metadata(&path) else {
+        return;
+    };
     if !meta.is_file() {
         return;
     }
-    let modified = meta.modified().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
-    list.push(Found { kind, path, modified, size: meta.len() });
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis() as u64);
+    list.push(Found {
+        kind,
+        path,
+        modified,
+        size: meta.len(),
+    });
 }
 
 fn find(home: &Path) -> Vec<Found> {
@@ -751,7 +976,9 @@ fn find(home: &Path) -> Vec<Found> {
                 continue;
             }
             // A session that was moved to the newer format keeps its old file beside it.
-            if ends(&path, "jsonl") || (ends(&path, "json") && !path.with_extension("jsonl").is_file()) {
+            if ends(&path, "jsonl")
+                || (ends(&path, "json") && !path.with_extension("jsonl").is_file())
+            {
                 found(Kind::Gemini, path, &mut list);
             }
         }
@@ -774,8 +1001,14 @@ fn read(file: &Found) -> Option<Session> {
 
 /// Runs `work` over the items on several threads and returns the results in order.
 fn parallel<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let threads = std::thread::available_parallelism().map_or(4, usize::from).clamp(1, 8).min(items.len().max(1));
-    let (next, results) = (AtomicUsize::new(0), Mutex::new(Vec::with_capacity(items.len())));
+    let threads = std::thread::available_parallelism()
+        .map_or(4, usize::from)
+        .clamp(1, 8)
+        .min(items.len().max(1));
+    let (next, results) = (
+        AtomicUsize::new(0),
+        Mutex::new(Vec::with_capacity(items.len())),
+    );
     std::thread::scope(|scope| {
         for _ in 0..threads {
             scope.spawn(|| loop {
@@ -811,14 +1044,22 @@ const CACHE_FILE: &str = "sessions-cache.json";
 static CACHE: Mutex<Option<HashMap<PathBuf, Store>>> = Mutex::new(None);
 
 fn with_cache<R>(dir: &Path, work: impl FnOnce(&mut Store) -> R) -> R {
-    let mut cache = CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let store = cache.get_or_insert_with(HashMap::new).entry(dir.to_owned()).or_insert_with(|| {
-        fs::read(dir.join(CACHE_FILE))
-            .ok()
-            .and_then(|raw| serde_json::from_slice::<Store>(&raw).ok())
-            .filter(|store| store.version == VERSION)
-            .unwrap_or_else(|| Store { version: VERSION, files: HashMap::new() })
-    });
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let store = cache
+        .get_or_insert_with(HashMap::new)
+        .entry(dir.to_owned())
+        .or_insert_with(|| {
+            fs::read(dir.join(CACHE_FILE))
+                .ok()
+                .and_then(|raw| serde_json::from_slice::<Store>(&raw).ok())
+                .filter(|store| store.version == VERSION)
+                .unwrap_or_else(|| Store {
+                    version: VERSION,
+                    files: HashMap::new(),
+                })
+        });
     work(store)
 }
 
@@ -828,18 +1069,33 @@ pub fn scan(home: &Path, dir: &Path) -> Result<Vec<Session>> {
     let files = find(home);
     let known = with_cache(dir, |store| store.files.clone());
     let key = |file: &Found| file.path.to_string_lossy().into_owned();
-    let stale: Vec<&Found> = files.iter().filter(|file| !known.get(&key(file)).is_some_and(|old| old.modified == file.modified && old.size == file.size)).collect();
+    let stale: Vec<&Found> = files
+        .iter()
+        .filter(|file| {
+            !known
+                .get(&key(file))
+                .is_some_and(|old| old.modified == file.modified && old.size == file.size)
+        })
+        .collect();
     let fresh = parallel(&stale, |file| read(file));
     let changed = !stale.is_empty() || known.len() != files.len();
     let mut current = HashMap::with_capacity(files.len());
-    let mut fresh: HashMap<String, Option<Session>> = stale.iter().map(|file| key(file)).zip(fresh).collect();
+    let mut fresh: HashMap<String, Option<Session>> =
+        stale.iter().map(|file| key(file)).zip(fresh).collect();
     for file in &files {
         let key = key(file);
         let session = match fresh.remove(&key) {
             Some(session) => session,
             None => known.get(&key).and_then(|old| old.session.clone()),
         };
-        current.insert(key, Cached { modified: file.modified, size: file.size, session });
+        current.insert(
+            key,
+            Cached {
+                modified: file.modified,
+                size: file.size,
+                session,
+            },
+        );
     }
     let (mut sessions, mut agents) = (Vec::new(), Vec::new());
     for cached in current.values() {
@@ -849,7 +1105,11 @@ pub fn scan(home: &Path, dir: &Path) -> Result<Vec<Session>> {
             None => {}
         }
     }
-    let index: HashMap<(String, String), usize> = sessions.iter().enumerate().map(|(at, session)| ((session.tool.clone(), session.id.clone()), at)).collect();
+    let index: HashMap<(String, String), usize> = sessions
+        .iter()
+        .enumerate()
+        .map(|(at, session)| ((session.tool.clone(), session.id.clone()), at))
+        .collect();
     for agent in agents {
         if let Some(at) = index.get(&(agent.tool.clone(), agent.id.clone())) {
             sessions[*at].usage.extend(agent.usage.iter().cloned());
@@ -857,9 +1117,14 @@ pub fn scan(home: &Path, dir: &Path) -> Result<Vec<Session>> {
     }
     sessions.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| a.path.cmp(&b.path)));
     if changed {
-        let store = Store { version: VERSION, files: current };
+        let store = Store {
+            version: VERSION,
+            files: current,
+        };
         // The list is still right when it cannot be saved. It is only slower to build next time.
-        let _ = serde_json::to_string(&store).map_err(anyhow::Error::from).and_then(|text| files::write(&dir.join(CACHE_FILE), Some(&text)));
+        let _ = serde_json::to_string(&store)
+            .map_err(anyhow::Error::from)
+            .and_then(|text| files::write(&dir.join(CACHE_FILE), Some(&text)));
         with_cache(dir, |cache| *cache = store);
     }
     Ok(sessions)
@@ -869,8 +1134,15 @@ pub fn scan(home: &Path, dir: &Path) -> Result<Vec<Session>> {
 /// the window can never point outside the tools' session folders.
 fn known(dir: &Path, tool: &str, path: &str) -> Result<(Kind, Session)> {
     let kind = Kind::of(tool)?;
-    let session = with_cache(dir, |store| store.files.get(path).and_then(|cached| cached.session.clone()));
-    let session = session.filter(|session| !session.child && session.tool == tool).context("没有找到这个会话，请刷新列表后重试")?;
+    let session = with_cache(dir, |store| {
+        store
+            .files
+            .get(path)
+            .and_then(|cached| cached.session.clone())
+    });
+    let session = session
+        .filter(|session| !session.child && session.tool == tool)
+        .context("没有找到这个会话，请刷新列表后重试")?;
     Ok((kind, session))
 }
 
@@ -879,13 +1151,20 @@ fn known(dir: &Path, tool: &str, path: &str) -> Result<(Kind, Session)> {
 
 /// Calls `each` with the messages of a session file, in order, until it returns `false`.
 /// `wanted` is asked about each raw line first, to skip lines without decoding them.
-fn replay(kind: Kind, path: &Path, wanted: &dyn Fn(&[u8]) -> bool, each: &mut dyn FnMut(Option<String>, Message) -> bool) -> Result<()> {
+fn replay(
+    kind: Kind,
+    path: &Path,
+    wanted: &dyn Fn(&[u8]) -> bool,
+    each: &mut dyn FnMut(Option<String>, Message) -> bool,
+) -> Result<()> {
     match kind {
         Kind::Claude | Kind::ClaudeAgent => lines(path, |raw| {
             if !wanted(raw) {
                 return true;
             }
-            let Some(line) = claude_line(raw) else { return true };
+            let Some(line) = claude_line(raw) else {
+                return true;
+            };
             let role = match line.kind.as_deref() {
                 Some("user") => "user",
                 Some("assistant") => "assistant",
@@ -894,34 +1173,84 @@ fn replay(kind: Kind, path: &Path, wanted: &dyn Fn(&[u8]) -> bool, each: &mut dy
             if line.sidechain || line.meta || line.compact {
                 return true;
             }
-            let Some(message) = line.message.and_then(|raw| serde_json::from_str::<ClaudeMessage>(raw.get()).ok()) else { return true };
+            let Some(message) = line
+                .message
+                .and_then(|raw| serde_json::from_str::<ClaudeMessage>(raw.get()).ok())
+            else {
+                return true;
+            };
             let (text, calls) = message.content.map(body).unwrap_or_default();
-            if (role == "user" && (text.trim().is_empty() || injected(&text))) || (text.trim().is_empty() && calls.is_empty()) {
+            if (role == "user" && (text.trim().is_empty() || injected(&text)))
+                || (text.trim().is_empty() && calls.is_empty())
+            {
                 return true;
             }
             let time = line.timestamp.as_deref().and_then(instant).unwrap_or(0);
-            each(message.id.filter(|_| role == "assistant"), Message { role, text, time, tools: calls })
+            each(
+                message.id.filter(|_| role == "assistant"),
+                Message {
+                    role,
+                    text,
+                    time,
+                    tools: calls,
+                },
+            )
         }),
         Kind::Codex => lines(path, |raw| {
             if !wanted(raw) {
                 return true;
             }
-            let Some((time, kind, payload)) = codex_line(raw) else { return true };
+            let Some((time, kind, payload)) = codex_line(raw) else {
+                return true;
+            };
             if kind != "response_item" {
                 return true;
             }
             let time = time.unwrap_or(0);
             match (payload.kind.as_deref(), payload.role.as_deref()) {
                 (Some("message"), Some(role @ ("user" | "assistant"))) => {
-                    let text = payload.content.map(|content| body(content).0).unwrap_or_default();
-                    if text.trim().is_empty() || (role == "user" && text.trim_start().starts_with('<')) {
+                    let text = payload
+                        .content
+                        .map(|content| body(content).0)
+                        .unwrap_or_default();
+                    if text.trim().is_empty()
+                        || (role == "user" && text.trim_start().starts_with('<'))
+                    {
                         return true;
                     }
-                    each(None, Message { role: if role == "user" { "user" } else { "assistant" }, text, time, tools: Vec::new() })
+                    each(
+                        None,
+                        Message {
+                            role: if role == "user" { "user" } else { "assistant" },
+                            text,
+                            time,
+                            tools: Vec::new(),
+                        },
+                    )
                 }
-                (Some("function_call" | "custom_tool_call" | "local_shell_call" | "web_search_call"), _) => {
-                    let name = payload.name.unwrap_or_else(|| payload.kind.unwrap_or_default().trim_end_matches("_call").to_owned());
-                    each(None, Message { role: "assistant", text: String::new(), time, tools: vec![name] })
+                (
+                    Some(
+                        "function_call" | "custom_tool_call" | "local_shell_call"
+                        | "web_search_call",
+                    ),
+                    _,
+                ) => {
+                    let name = payload.name.unwrap_or_else(|| {
+                        payload
+                            .kind
+                            .unwrap_or_default()
+                            .trim_end_matches("_call")
+                            .to_owned()
+                    });
+                    each(
+                        None,
+                        Message {
+                            role: "assistant",
+                            text: String::new(),
+                            time,
+                            tools: vec![name],
+                        },
+                    )
                 }
                 _ => true,
             }
@@ -937,12 +1266,25 @@ fn replay(kind: Kind, path: &Path, wanted: &dyn Fn(&[u8]) -> bool, each: &mut dy
                     _ => continue,
                 };
                 let text = gemini_text(&entry["content"]);
-                let calls: Vec<String> = entry["toolCalls"].as_array().into_iter().flatten().filter_map(|call| call["name"].as_str().map(str::to_owned)).collect();
+                let calls: Vec<String> = entry["toolCalls"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|call| call["name"].as_str().map(str::to_owned))
+                    .collect();
                 if text.trim().is_empty() && calls.is_empty() {
                     continue;
                 }
                 let time = entry["timestamp"].as_str().and_then(instant).unwrap_or(0);
-                if !each(None, Message { role, text, time, tools: calls }) {
+                if !each(
+                    None,
+                    Message {
+                        role,
+                        text,
+                        time,
+                        tools: calls,
+                    },
+                ) {
                     break;
                 }
             }
@@ -956,8 +1298,12 @@ fn transcript(kind: Kind, path: &Path, limit: usize) -> Result<Transcript> {
     let (mut last, mut truncated) = (None::<String>, false);
     replay(kind, path, &|_| true, &mut |key, mut message| {
         // One reply is stored in pieces: its text and each tool call, in either order.
-        if let Some(previous) = messages.last_mut().filter(|previous| previous.role == "assistant" && message.role == "assistant") {
-            if (key.is_some() && key == last) || message.text.is_empty() || previous.text.is_empty() {
+        if let Some(previous) = messages
+            .last_mut()
+            .filter(|previous| previous.role == "assistant" && message.role == "assistant")
+        {
+            if (key.is_some() && key == last) || message.text.is_empty() || previous.text.is_empty()
+            {
                 if !message.text.is_empty() {
                     if !previous.text.is_empty() {
                         previous.text.push_str("\n\n");
@@ -979,7 +1325,10 @@ fn transcript(kind: Kind, path: &Path, limit: usize) -> Result<Transcript> {
         messages.push(message);
         true
     })?;
-    Ok(Transcript { messages, truncated })
+    Ok(Transcript {
+        messages,
+        truncated,
+    })
 }
 
 pub fn messages(dir: &Path, tool: &str, path: &str) -> Result<Transcript> {
@@ -991,7 +1340,11 @@ pub fn messages(dir: &Path, tool: &str, path: &str) -> Result<Transcript> {
 fn position(hay: &[u8], needle: &[u8]) -> Option<usize> {
     let (first, rest) = needle.split_first()?;
     let mut from = 0;
-    while let Some(step) = memchr::memchr2(first.to_ascii_lowercase(), first.to_ascii_uppercase(), hay.get(from..)?) {
+    while let Some(step) = memchr::memchr2(
+        first.to_ascii_lowercase(),
+        first.to_ascii_uppercase(),
+        hay.get(from..)?,
+    ) {
         let at = from + step;
         let tail = hay.get(at + 1..at + needle.len())?;
         if tail.eq_ignore_ascii_case(rest) {
@@ -1022,22 +1375,45 @@ pub fn search(home: &Path, dir: &Path, query: &str) -> Result<Option<Vec<Hit>>> 
         }
         let kind = Kind::of(&session.tool).ok()?;
         let mut hit = None;
-        let _ = replay(kind, Path::new(&session.path), &|raw| SEARCH.load(Ordering::Relaxed) == turn && position(raw, escaped).is_some(), &mut |_, message| {
-            let Some(at) = position(message.text.as_bytes(), plain) else { return true };
-            let (before, rest) = message.text.split_at(at);
-            let (found, after) = rest.split_at(plain.len());
-            let start = before.char_indices().rev().nth(29).map_or(0, |(index, _)| index);
-            let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
-            let lead = if before[start..].ends_with(char::is_whitespace) { " " } else { "" };
-            let trail = if after.starts_with(char::is_whitespace) { " " } else { "" };
-            hit = Some(Hit {
-                path: session.path.clone(),
-                before: format!("{}{}{lead}", if start > 0 { "…" } else { "" }, flat(&before[start..])),
-                found: found.to_owned(),
-                after: format!("{trail}{}", flat(&clip(after, 70))),
-            });
-            false
-        });
+        let _ = replay(
+            kind,
+            Path::new(&session.path),
+            &|raw| SEARCH.load(Ordering::Relaxed) == turn && position(raw, escaped).is_some(),
+            &mut |_, message| {
+                let Some(at) = position(message.text.as_bytes(), plain) else {
+                    return true;
+                };
+                let (before, rest) = message.text.split_at(at);
+                let (found, after) = rest.split_at(plain.len());
+                let start = before
+                    .char_indices()
+                    .rev()
+                    .nth(29)
+                    .map_or(0, |(index, _)| index);
+                let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+                let lead = if before[start..].ends_with(char::is_whitespace) {
+                    " "
+                } else {
+                    ""
+                };
+                let trail = if after.starts_with(char::is_whitespace) {
+                    " "
+                } else {
+                    ""
+                };
+                hit = Some(Hit {
+                    path: session.path.clone(),
+                    before: format!(
+                        "{}{}{lead}",
+                        if start > 0 { "…" } else { "" },
+                        flat(&before[start..])
+                    ),
+                    found: found.to_owned(),
+                    after: format!("{trail}{}", flat(&clip(after, 70))),
+                });
+                false
+            },
+        );
         hit
     });
     Ok((SEARCH.load(Ordering::SeqCst) == turn).then(|| hits.into_iter().flatten().collect()))
@@ -1061,17 +1437,49 @@ fn slug(title: &str) -> String {
     out.trim_end_matches('-').to_owned()
 }
 
-fn markdown(session: &Session, transcript: &Transcript, english: bool) -> String {
-    let say = |chinese: &'static str, other: &'static str| if english { other } else { chinese };
+fn markdown(session: &Session, transcript: &Transcript, locale: &str) -> String {
+    let [tool_label, project, id, time, user, assistant, tools, truncated] = match locale {
+        "zh" => ["工具：", "项目：", "会话 ID：", "时间：", "用户", "助手", "调用工具：", "会话过长，后面的内容没有导出。"],
+        "zh-TW" => ["工具：", "專案：", "會話 ID：", "時間：", "使用者", "助理", "呼叫工具：", "會話過長，後續內容未匯出。"],
+        "ja" => ["ツール：", "プロジェクト：", "セッション ID：", "時刻：", "ユーザー", "アシスタント", "呼び出したツール：", "セッションが長いため、残りはエクスポートされませんでした。"],
+        "ko" => ["도구: ", "프로젝트: ", "세션 ID: ", "시간: ", "사용자", "어시스턴트", "호출한 도구: ", "세션이 너무 길어 나머지 내용은 내보내지 않았습니다."],
+        "ru" => ["Инструмент: ", "Проект: ", "ID сеанса: ", "Время: ", "Пользователь", "Ассистент", "Вызванные инструменты: ", "Сеанс слишком длинный. Оставшаяся часть не экспортирована."],
+        "es" => ["Herramienta: ", "Proyecto: ", "ID de sesión: ", "Hora: ", "Usuario", "Asistente", "Herramientas utilizadas: ", "La sesión es demasiado larga. El resto no se exportó."],
+        "fr" => ["Outil : ", "Projet : ", "ID de la session : ", "Heure : ", "Utilisateur", "Assistant", "Outils appelés : ", "La session est trop longue. Le reste n’a pas été exporté."],
+        "de" => ["Werkzeug: ", "Projekt: ", "Sitzungs-ID: ", "Zeit: ", "Benutzer", "Assistent", "Aufgerufene Werkzeuge: ", "Die Sitzung ist zu lang. Der Rest wurde nicht exportiert."],
+        "pt" => ["Ferramenta: ", "Projeto: ", "ID da sessão: ", "Hora: ", "Usuário", "Assistente", "Ferramentas utilizadas: ", "A sessão é longa demais. O restante não foi exportado."],
+        _ => ["Tool: ", "Project: ", "Session ID: ", "Time: ", "User", "Assistant", "Tools called: ", "The session is too long. The rest was not exported."],
+    };
     let mut out = format!("# {}\n\n", session.title);
-    out.push_str(&format!("- {}{}\n", say("工具：", "Tool: "), tool_name(&session.tool)));
+    out.push_str(&format!(
+        "- {}{}\n",
+        tool_label,
+        tool_name(&session.tool)
+    ));
     if !session.project.is_empty() {
-        out.push_str(&format!("- {}`{}`\n", say("项目：", "Project: "), session.project));
+        out.push_str(&format!(
+            "- {}`{}`\n",
+            project,
+            session.project
+        ));
     }
-    out.push_str(&format!("- {}`{}`\n", say("会话 ID：", "Session ID: "), session.id));
-    out.push_str(&format!("- {}{} – {}\n", say("时间：", "Time: "), stamp(session.created), stamp(session.updated)));
+    out.push_str(&format!(
+        "- {}`{}`\n",
+        id,
+        session.id
+    ));
+    out.push_str(&format!(
+        "- {}{} – {}\n",
+        time,
+        stamp(session.created),
+        stamp(session.updated)
+    ));
     for message in &transcript.messages {
-        let who = if message.role == "user" { say("用户", "User") } else { say("助手", "Assistant") };
+        let who = if message.role == "user" {
+            user
+        } else {
+            assistant
+        };
         out.push_str(&format!("\n## {who}"));
         if message.time > 0 {
             out.push_str(&format!(" · {}", stamp(message.time)));
@@ -1082,27 +1490,48 @@ fn markdown(session: &Session, transcript: &Transcript, english: bool) -> String
             out.push_str("\n");
         }
         if !message.tools.is_empty() {
-            out.push_str(&format!("\n> {}{}\n", say("调用工具：", "Tools called: "), message.tools.join(", ")));
+            out.push_str(&format!(
+                "\n> {}{}\n",
+                tools,
+                message.tools.join(", ")
+            ));
         }
     }
     if transcript.truncated {
-        out.push_str(say("\n> 会话过长，后面的内容没有导出。\n", "\n> The session is too long. The rest was not exported.\n"));
+        out.push_str(&format!("\n> {truncated}\n"));
     }
     out
 }
 
 /// Writes the session as Markdown into `folder` and returns the new file.
-pub fn export(dir: &Path, folder: &Path, tool: &str, path: &str, english: bool) -> Result<PathBuf> {
+pub fn export(dir: &Path, folder: &Path, tool: &str, path: &str, locale: &str) -> Result<PathBuf> {
     let (kind, session) = known(dir, tool, path)?;
-    let transcript = transcript(kind, Path::new(path), MESSAGE_LIMIT).context("无法读取这个会话")?;
-    let short: String = session.id.chars().filter(char::is_ascii_alphanumeric).take(8).collect();
-    let stem = [tool, &slug(&session.title), &short].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("-");
+    let transcript =
+        transcript(kind, Path::new(path), MESSAGE_LIMIT).context("无法读取这个会话")?;
+    let short: String = session
+        .id
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .take(8)
+        .collect();
+    let stem = [tool, &slug(&session.title), &short]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
     fs::create_dir_all(folder).context("无法写入下载文件夹")?;
     let target = (1..1000)
-        .map(|n| folder.join(if n == 1 { format!("{stem}.md") } else { format!("{stem}-{n}.md") }))
+        .map(|n| {
+            folder.join(if n == 1 {
+                format!("{stem}.md")
+            } else {
+                format!("{stem}-{n}.md")
+            })
+        })
         .find(|candidate| !candidate.exists())
         .context("无法写入下载文件夹")?;
-    files::write(&target, Some(&markdown(&session, &transcript, english))).context("无法写入下载文件夹")?;
+    files::write(&target, Some(&markdown(&session, &transcript, locale)))
+        .context("无法写入下载文件夹")?;
     Ok(target)
 }
 
@@ -1115,7 +1544,9 @@ const EXTRA: &str = "extra";
 
 /// The folder Claude Code keeps beside a session for its helper agents and tool output.
 fn companion(kind: Kind, file: &Path) -> Option<PathBuf> {
-    (kind == Kind::Claude).then(|| file.with_extension("")).filter(|folder| folder.is_dir())
+    (kind == Kind::Claude)
+        .then(|| file.with_extension(""))
+        .filter(|folder| folder.is_dir())
 }
 
 pub fn trash(dir: &Path, tool: &str, path: &str) -> Result<()> {
@@ -1124,9 +1555,20 @@ pub fn trash(dir: &Path, tool: &str, path: &str) -> Result<()> {
     let key = uuid::Uuid::new_v4().to_string();
     let bucket = dir.join(TRASH).join(&key);
     fs::create_dir_all(&bucket)?;
-    let meta = Trashed { key, tool: session.tool, id: session.id, title: session.title, project: session.project, original: path.to_owned(), deleted: now(), size: session.size };
+    let meta = Trashed {
+        key,
+        tool: session.tool,
+        id: session.id,
+        title: session.title,
+        project: session.project,
+        original: path.to_owned(),
+        deleted: now(),
+        size: session.size,
+    };
     files::write(&bucket.join(META), Some(&serde_json::to_string(&meta)?))?;
-    let name = file.file_name().context("没有找到这个会话，请刷新列表后重试")?;
+    let name = file
+        .file_name()
+        .context("没有找到这个会话，请刷新列表后重试")?;
     if let Err(error) = files::relocate(file, &bucket.join(name)) {
         let _ = fs::remove_dir_all(&bucket);
         return Err(error).context("无法把会话移到回收站");
@@ -1140,14 +1582,22 @@ pub fn trash(dir: &Path, tool: &str, path: &str) -> Result<()> {
 }
 
 fn bucket(dir: &Path, key: &str) -> Result<(PathBuf, Trashed)> {
-    let key = uuid::Uuid::parse_str(key).map_err(|_| anyhow::anyhow!("回收站里没有这个会话"))?.to_string();
+    let key = uuid::Uuid::parse_str(key)
+        .map_err(|_| anyhow::anyhow!("回收站里没有这个会话"))?
+        .to_string();
     let bucket = dir.join(TRASH).join(key);
-    let meta = files::read(&bucket.join(META))?.and_then(|raw| serde_json::from_str(&raw).ok()).context("回收站里没有这个会话")?;
+    let meta = files::read(&bucket.join(META))?
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .context("回收站里没有这个会话")?;
     Ok((bucket, meta))
 }
 
 pub fn trashed(dir: &Path) -> Vec<Trashed> {
-    let mut list: Vec<Trashed> = entries(&dir.join(TRASH)).iter().filter_map(|entry| bucket(dir, &entry.file_name().to_string_lossy()).ok()).map(|(_, meta)| meta).collect();
+    let mut list: Vec<Trashed> = entries(&dir.join(TRASH))
+        .iter()
+        .filter_map(|entry| bucket(dir, &entry.file_name().to_string_lossy()).ok())
+        .map(|(_, meta)| meta)
+        .collect();
     list.sort_by(|a, b| b.deleted.cmp(&a.deleted));
     list
 }
@@ -1157,12 +1607,22 @@ pub fn restore(home: &Path, dir: &Path, key: &str) -> Result<()> {
     let original = PathBuf::from(&meta.original);
     let kind = Kind::of(&meta.tool)?;
     // The record is dlazy's own, but it is still only allowed to put files back where sessions live.
-    let inside = roots(home).iter().any(|root| original.starts_with(root)) && !original.components().any(|part| matches!(part, std::path::Component::ParentDir));
-    let name = original.file_name().filter(|_| inside).context("回收站里的记录已损坏，无法恢复")?;
+    let inside = roots(home).iter().any(|root| original.starts_with(root))
+        && !original
+            .components()
+            .any(|part| matches!(part, std::path::Component::ParentDir));
+    let name = original
+        .file_name()
+        .filter(|_| inside)
+        .context("回收站里的记录已损坏，无法恢复")?;
     if original.exists() {
         bail!("原位置已有同名会话，无法恢复");
     }
-    fs::create_dir_all(original.parent().context("回收站里的记录已损坏，无法恢复")?)?;
+    fs::create_dir_all(
+        original
+            .parent()
+            .context("回收站里的记录已损坏，无法恢复")?,
+    )?;
     files::relocate(&bucket.join(name), &original).context("无法恢复这个会话")?;
     let extra = bucket.join(EXTRA);
     if kind == Kind::Claude && extra.is_dir() && !original.with_extension("").exists() {
@@ -1176,7 +1636,11 @@ pub fn restore(home: &Path, dir: &Path, key: &str) -> Result<()> {
 pub fn purge(dir: &Path, key: Option<&str>) -> Result<()> {
     let buckets = match key {
         Some(key) => vec![bucket(dir, key)?.0],
-        None => trashed(dir).iter().filter_map(|meta| bucket(dir, &meta.key).ok()).map(|(path, _)| path).collect(),
+        None => trashed(dir)
+            .iter()
+            .filter_map(|meta| bucket(dir, &meta.key).ok())
+            .map(|(path, _)| path)
+            .collect(),
     };
     for path in buckets {
         fs::remove_dir_all(&path).context("无法清空回收站")?;
@@ -1187,7 +1651,12 @@ pub fn purge(dir: &Path, key: Option<&str>) -> Result<()> {
 /// The session to continue in a terminal: its tool, id and the folder to start in.
 pub fn resumable(dir: &Path, tool: &str, path: &str) -> Result<(String, String)> {
     let (_, session) = known(dir, tool, path)?;
-    if session.id.is_empty() || !session.id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) {
+    if session.id.is_empty()
+        || !session
+            .id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
         bail!("这个会话无法在终端继续");
     }
     Ok((session.id, session.project))
@@ -1206,10 +1675,25 @@ mod tests {
     fn times_are_read_with_fractions_and_offsets() {
         assert_eq!(instant("1970-01-01T00:00:00Z"), Some(0));
         assert_eq!(instant("2026-11-29T08:00:00.123Z"), Some(1_795_939_200_123));
-        assert_eq!(instant("2026-11-29T16:00:00+08:00"), Some(1_795_939_200_000));
-        assert_eq!(instant("2026-11-29T03:00:00.5-05:00"), Some(1_795_939_200_500));
-        assert_eq!(instant("2024-02-29T23:59:59.999999Z"), Some(1_709_251_199_999));
-        for bad in ["", "2026-11-29", "2026-13-01T00:00:00Z", "2026-11-29T08:00:00 UTC", "二〇二六-11-29T08:00:00Z"] {
+        assert_eq!(
+            instant("2026-11-29T16:00:00+08:00"),
+            Some(1_795_939_200_000)
+        );
+        assert_eq!(
+            instant("2026-11-29T03:00:00.5-05:00"),
+            Some(1_795_939_200_500)
+        );
+        assert_eq!(
+            instant("2024-02-29T23:59:59.999999Z"),
+            Some(1_709_251_199_999)
+        );
+        for bad in [
+            "",
+            "2026-11-29",
+            "2026-13-01T00:00:00Z",
+            "2026-11-29T08:00:00 UTC",
+            "二〇二六-11-29T08:00:00Z",
+        ] {
             assert_eq!(instant(bad), None, "{bad}");
         }
         assert_eq!(stamp(1_795_939_200_123), "2026-11-29 08:00 UTC");
@@ -1218,7 +1702,8 @@ mod tests {
     }
 
     fn claude_fixture(home: &Path) -> PathBuf {
-        let path = home.join(".claude/projects/-work-demo/11111111-2222-3333-4444-555555555555.jsonl");
+        let path =
+            home.join(".claude/projects/-work-demo/11111111-2222-3333-4444-555555555555.jsonl");
         put(
             &path,
             &[
@@ -1236,7 +1721,9 @@ mod tests {
         );
         put(
             &path.with_extension("").join("subagents/agent-a1.jsonl"),
-            &[r#"{"type":"assistant","isSidechain":true,"message":{"id":"s1","model":"claude-haiku-4","role":"assistant","content":[],"usage":{"input_tokens":7,"output_tokens":8}},"timestamp":"2026-11-29T08:10:00Z"}"#],
+            &[
+                r#"{"type":"assistant","isSidechain":true,"message":{"id":"s1","model":"claude-haiku-4","role":"assistant","content":[],"usage":{"input_tokens":7,"output_tokens":8}},"timestamp":"2026-11-29T08:10:00Z"}"#,
+            ],
         );
         path
     }
@@ -1248,18 +1735,64 @@ mod tests {
         let sessions = scan(home.path(), dir.path()).unwrap();
         assert_eq!(sessions.len(), 1);
         let session = &sessions[0];
-        assert_eq!((session.tool.as_str(), session.id.as_str(), session.title.as_str(), session.project.as_str()), ("claude", "11111111-2222-3333-4444-555555555555", "修复 登录 页面", "/work/demo"));
-        assert_eq!((session.messages, session.model.as_str()), (3, "claude-opus-4"));
-        assert_eq!((session.created, session.updated), (instant("2026-11-29T08:00:00Z").unwrap(), instant("2026-11-29T09:30:00Z").unwrap()));
+        assert_eq!(
+            (
+                session.tool.as_str(),
+                session.id.as_str(),
+                session.title.as_str(),
+                session.project.as_str()
+            ),
+            (
+                "claude",
+                "11111111-2222-3333-4444-555555555555",
+                "修复 登录 页面",
+                "/work/demo"
+            )
+        );
+        assert_eq!(
+            (session.messages, session.model.as_str()),
+            (3, "claude-opus-4")
+        );
+        assert_eq!(
+            (session.created, session.updated),
+            (
+                instant("2026-11-29T08:00:00Z").unwrap(),
+                instant("2026-11-29T09:30:00Z").unwrap()
+            )
+        );
         let hour = instant("2026-11-29T08:00:00Z").unwrap() / 3_600_000;
         let mut usage = session.usage.clone();
         usage.sort_by(|a, b| (a.hour, &a.model).cmp(&(b.hour, &b.model)));
         assert_eq!(
             usage,
             [
-                Slice { hour, model: "claude-haiku-4".into(), input: 7, output: 8, cache_read: 0, cache_write: 0, requests: 1 },
-                Slice { hour, model: "claude-opus-4".into(), input: 10, output: 20, cache_read: 100, cache_write: 5, requests: 1 },
-                Slice { hour: hour + 1, model: "claude-opus-4".into(), input: 3, output: 4, cache_read: 0, cache_write: 0, requests: 1 },
+                Slice {
+                    hour,
+                    model: "claude-haiku-4".into(),
+                    input: 7,
+                    output: 8,
+                    cache_read: 0,
+                    cache_write: 0,
+                    requests: 1
+                },
+                Slice {
+                    hour,
+                    model: "claude-opus-4".into(),
+                    input: 10,
+                    output: 20,
+                    cache_read: 100,
+                    cache_write: 5,
+                    requests: 1
+                },
+                Slice {
+                    hour: hour + 1,
+                    model: "claude-opus-4".into(),
+                    input: 3,
+                    output: 4,
+                    cache_read: 0,
+                    cache_write: 0,
+                    requests: 1
+                },
             ]
         );
         // The second call answers from what was remembered, also in a new process.
@@ -1267,24 +1800,76 @@ mod tests {
         assert_eq!(scan(home.path(), dir.path()).unwrap().len(), 1);
 
         let shown = messages(dir.path(), "claude", &path.to_string_lossy()).unwrap();
-        assert_eq!(shown.messages.iter().map(|m| (m.role, m.text.as_str(), m.tools.len())).collect::<Vec<_>>(), [("user", "修复  登录\n页面", 0), ("assistant", "好的", 1), ("assistant", "x", 0), ("assistant", "Done. The Needle is here.", 0)]);
+        assert_eq!(
+            shown
+                .messages
+                .iter()
+                .map(|m| (m.role, m.text.as_str(), m.tools.len()))
+                .collect::<Vec<_>>(),
+            [
+                ("user", "修复  登录\n页面", 0),
+                ("assistant", "好的", 1),
+                ("assistant", "x", 0),
+                ("assistant", "Done. The Needle is here.", 0)
+            ]
+        );
         assert!(messages(dir.path(), "claude", "/etc/passwd").is_err());
         assert!(messages(dir.path(), "codex", &path.to_string_lossy()).is_err());
 
         // Text inside tool output is not what the person or the assistant said.
         let hits = search(home.path(), dir.path(), "needle").unwrap().unwrap();
         assert_eq!(hits.len(), 1);
-        assert_eq!((hits[0].before.as_str(), hits[0].found.as_str(), hits[0].after.as_str()), ("Done. The ", "Needle", " is here."));
-        assert!(search(home.path(), dir.path(), "登录\n页面").unwrap().unwrap().len() == 1);
-        assert!(search(home.path(), dir.path(), "nothing like this").unwrap().unwrap().is_empty());
+        assert_eq!(
+            (
+                hits[0].before.as_str(),
+                hits[0].found.as_str(),
+                hits[0].after.as_str()
+            ),
+            ("Done. The ", "Needle", " is here.")
+        );
+        assert!(
+            search(home.path(), dir.path(), "登录\n页面")
+                .unwrap()
+                .unwrap()
+                .len()
+                == 1
+        );
+        assert!(search(home.path(), dir.path(), "nothing like this")
+            .unwrap()
+            .unwrap()
+            .is_empty());
 
-        let exported = export(dir.path(), &dir.path().join("out"), "claude", &path.to_string_lossy(), false).unwrap();
-        assert_eq!(exported.file_name().unwrap().to_string_lossy(), "claude-修复-登录-页面-11111111.md");
+        let exported = export(
+            dir.path(),
+            &dir.path().join("out"),
+            "claude",
+            &path.to_string_lossy(),
+            "zh",
+        )
+        .unwrap();
+        assert_eq!(
+            exported.file_name().unwrap().to_string_lossy(),
+            "claude-修复-登录-页面-11111111.md"
+        );
         let text = fs::read_to_string(&exported).unwrap();
-        assert!(text.starts_with("# 修复 登录 页面\n\n- 工具：Claude Code\n- 项目：`/work/demo`\n"), "{text}");
-        assert!(text.contains("\n## 助手 · 2026-11-29 08:00 UTC\n\n好的\n\n> 调用工具：Read\n"), "{text}");
-        let again = export(dir.path(), &dir.path().join("out"), "claude", &path.to_string_lossy(), true).unwrap();
+        assert!(
+            text.starts_with("# 修复 登录 页面\n\n- 工具：Claude Code\n- 项目：`/work/demo`\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("\n## 助手 · 2026-11-29 08:00 UTC\n\n好的\n\n> 调用工具：Read\n"),
+            "{text}"
+        );
+        let again = export(
+            dir.path(),
+            &dir.path().join("out"),
+            "claude",
+            &path.to_string_lossy(),
+            "ja",
+        )
+        .unwrap();
         assert!(again.ends_with("claude-修复-登录-页面-11111111-2.md"));
+        assert!(fs::read_to_string(again).unwrap().contains("## アシスタント"));
     }
 
     #[test]
@@ -1299,10 +1884,19 @@ mod tests {
         assert!(trash(dir.path(), "claude", &name).is_err());
         let list = trashed(dir.path());
         assert_eq!(list.len(), 1);
-        assert_eq!((list[0].title.as_str(), list[0].original.as_str()), ("修复 登录 页面", name.as_str()));
+        assert_eq!(
+            (list[0].title.as_str(), list[0].original.as_str()),
+            ("修复 登录 页面", name.as_str())
+        );
         assert!(restore(home.path(), dir.path(), "../..").is_err());
         restore(home.path(), dir.path(), &list[0].key).unwrap();
-        assert!(path.is_file() && path.with_extension("").join("subagents/agent-a1.jsonl").is_file());
+        assert!(
+            path.is_file()
+                && path
+                    .with_extension("")
+                    .join("subagents/agent-a1.jsonl")
+                    .is_file()
+        );
         assert!(trashed(dir.path()).is_empty());
         assert_eq!(scan(home.path(), dir.path()).unwrap()[0].usage.len(), 3);
 
@@ -1319,7 +1913,16 @@ mod tests {
         fs::create_dir_all(&bucket).unwrap();
         let target = home.path().join(".zshrc");
         fs::write(bucket.join(".zshrc"), "evil").unwrap();
-        let meta = Trashed { key: key.clone(), tool: "claude".into(), id: "x".into(), title: "x".into(), project: String::new(), original: target.to_string_lossy().into_owned(), deleted: 0, size: 0 };
+        let meta = Trashed {
+            key: key.clone(),
+            tool: "claude".into(),
+            id: "x".into(),
+            title: "x".into(),
+            project: String::new(),
+            original: target.to_string_lossy().into_owned(),
+            deleted: 0,
+            size: 0,
+        };
         fs::write(bucket.join(META), serde_json::to_string(&meta).unwrap()).unwrap();
         assert!(restore(home.path(), dir.path(), &key).is_err());
         assert!(!target.exists());
@@ -1330,7 +1933,10 @@ mod tests {
         let (home, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let path = home.path().join(".codex/sessions/2026/11/29/rollout-2026-11-29T08-00-00-019aaaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee.jsonl");
         let count = |time: &str, input: u64, cached: u64, output: u64| {
-            format!(r#"{{"timestamp":"{time}","type":"event_msg","payload":{{"type":"token_count","info":{{"total_token_usage":{{"input_tokens":{input},"cached_input_tokens":{cached},"output_tokens":{output},"reasoning_output_tokens":1,"total_tokens":{}}}}}}}}}"#, input + output)
+            format!(
+                r#"{{"timestamp":"{time}","type":"event_msg","payload":{{"type":"token_count","info":{{"total_token_usage":{{"input_tokens":{input},"cached_input_tokens":{cached},"output_tokens":{output},"reasoning_output_tokens":1,"total_tokens":{}}}}}}}}}"#,
+                input + output
+            )
         };
         put(
             &path,
@@ -1354,26 +1960,76 @@ mod tests {
         let sessions = scan(home.path(), dir.path()).unwrap();
         assert_eq!(sessions.len(), 1);
         let session = &sessions[0];
-        assert_eq!((session.id.as_str(), session.title.as_str(), session.project.as_str(), session.messages, session.model.as_str()), ("019aaaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee", "add a health check", "/work/api", 2, "gpt-5.1"));
+        assert_eq!(
+            (
+                session.id.as_str(),
+                session.title.as_str(),
+                session.project.as_str(),
+                session.messages,
+                session.model.as_str()
+            ),
+            (
+                "019aaaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee",
+                "add a health check",
+                "/work/api",
+                2,
+                "gpt-5.1"
+            )
+        );
         assert_eq!(session.created, instant("2026-11-29T07:59:59Z").unwrap());
         let hour = session.created / 3_600_000 + 1;
         assert_eq!(
             session.usage,
             [
-                Slice { hour, model: "gpt-5.1".into(), input: 20, output: 5, cache_read: 0, cache_write: 0, requests: 1 },
-                Slice { hour, model: "gpt-5.1-codex".into(), input: 110, output: 30, cache_read: 140, cache_write: 0, requests: 2 },
+                Slice {
+                    hour,
+                    model: "gpt-5.1".into(),
+                    input: 20,
+                    output: 5,
+                    cache_read: 0,
+                    cache_write: 0,
+                    requests: 1
+                },
+                Slice {
+                    hour,
+                    model: "gpt-5.1-codex".into(),
+                    input: 110,
+                    output: 30,
+                    cache_read: 140,
+                    cache_write: 0,
+                    requests: 2
+                },
             ]
         );
         let shown = messages(dir.path(), "codex", &path.to_string_lossy()).unwrap();
-        assert_eq!(shown.messages.iter().map(|m| (m.role, m.text.as_str(), m.tools.join(","))).collect::<Vec<_>>(), [("user", "add a health check", String::new()), ("assistant", "Added.", "shell".into())]);
-        assert_eq!(resumable(dir.path(), "codex", &path.to_string_lossy()).unwrap(), ("019aaaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee".into(), "/work/api".into()));
+        assert_eq!(
+            shown
+                .messages
+                .iter()
+                .map(|m| (m.role, m.text.as_str(), m.tools.join(",")))
+                .collect::<Vec<_>>(),
+            [
+                ("user", "add a health check", String::new()),
+                ("assistant", "Added.", "shell".into())
+            ]
+        );
+        assert_eq!(
+            resumable(dir.path(), "codex", &path.to_string_lossy()).unwrap(),
+            (
+                "019aaaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee".into(),
+                "/work/api".into()
+            )
+        );
     }
 
     #[test]
     fn a_gemini_session_replays_its_edits() {
         let (home, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let chats = home.path().join(".gemini/tmp/demo/chats");
-        put(&chats.join("session-old.json"), &[r#"{"sessionId":"old","messages":[{"id":"1","type":"user","content":"stale"}]}"#]);
+        put(
+            &chats.join("session-old.json"),
+            &[r#"{"sessionId":"old","messages":[{"id":"1","type":"user","content":"stale"}]}"#],
+        );
         put(
             &chats.join("session-old.jsonl"),
             &[
@@ -1386,21 +2042,54 @@ mod tests {
                 r#"{"$set":{"lastUpdated":"2026-11-29T08:05:00Z"}}"#,
             ],
         );
-        fs::write(home.path().join(".gemini/tmp/demo/.project_root"), "/work/charts\n").unwrap();
+        fs::write(
+            home.path().join(".gemini/tmp/demo/.project_root"),
+            "/work/charts\n",
+        )
+        .unwrap();
         let sessions = scan(home.path(), dir.path()).unwrap();
         assert_eq!(sessions.len(), 1);
         let session = &sessions[0];
-        assert_eq!((session.id.as_str(), session.title.as_str(), session.project.as_str(), session.messages), ("g-1", "draw a chart", "/work/charts", 2));
+        assert_eq!(
+            (
+                session.id.as_str(),
+                session.title.as_str(),
+                session.project.as_str(),
+                session.messages
+            ),
+            ("g-1", "draw a chart", "/work/charts", 2)
+        );
         assert_eq!(session.updated, instant("2026-11-29T08:05:00Z").unwrap());
-        assert_eq!(session.usage, [Slice { hour: session.created / 3_600_000, model: "gemini-3-pro".into(), input: 30, output: 8, cache_read: 20, cache_write: 0, requests: 1 }]);
+        assert_eq!(
+            session.usage,
+            [Slice {
+                hour: session.created / 3_600_000,
+                model: "gemini-3-pro".into(),
+                input: 30,
+                output: 8,
+                cache_read: 20,
+                cache_write: 0,
+                requests: 1
+            }]
+        );
         let shown = messages(dir.path(), "gemini", &session.path).unwrap();
-        assert_eq!(shown.messages.iter().map(|m| (m.role, m.text.as_str())).collect::<Vec<_>>(), [("user", "draw a chart"), ("assistant", "kept")]);
+        assert_eq!(
+            shown
+                .messages
+                .iter()
+                .map(|m| (m.role, m.text.as_str()))
+                .collect::<Vec<_>>(),
+            [("user", "draw a chart"), ("assistant", "kept")]
+        );
     }
 
     #[test]
     fn text_is_found_whatever_the_case_of_its_latin_letters() {
         assert_eq!(position(b"The Needle", b"needle"), Some(4));
-        assert_eq!(position("修复登录页面".as_bytes(), "登录".as_bytes()), Some(6));
+        assert_eq!(
+            position("修复登录页面".as_bytes(), "登录".as_bytes()),
+            Some(6)
+        );
         assert_eq!(position(b"nee", b"needle"), None);
         assert_eq!(position(b"abc", b""), None);
         assert_eq!(slug("  Fix: the /login page!  "), "Fix-the-login-page");

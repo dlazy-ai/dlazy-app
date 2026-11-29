@@ -105,7 +105,7 @@ export function Sessions({ host }: { host: Host }) {
 
   return (
     <>
-      <PageHead eyebrow="Sessions" title={t("本机的", "Conversations on")} accent={t("会话", "this computer")} text={t("Claude Code、Codex 和 Gemini CLI 留在本机的会话都在这里：按项目找、搜聊天内容、回到终端接着聊。", "Everything Claude Code, Codex and Gemini CLI keep on this computer: browse by project, search what was said, and carry on in a terminal.")}>
+      <PageHead eyebrow={t("会话", "Sessions")} title={t("本机会话", "Local conversations")} text={t("Claude Code、Codex 和 Gemini CLI 留在本机的会话都在这里：按项目找、搜聊天内容、回到终端接着聊。", "Everything Claude Code, Codex and Gemini CLI keep on this computer: browse by project, search what was said, and carry on in a terminal.")}>
         <Figures
           rows={[
             [t("会话", "Sessions"), chats ? all.length : "–"],
@@ -166,7 +166,7 @@ export function Sessions({ host }: { host: Host }) {
       ) : deep && searching && !hits ? (
         <Loading label={t("正在搜索聊天内容", "Searching the messages")} rows={3} />
       ) : !matched.length ? (
-        <Empty>{needle ? t(`没有找到“${needle}”。`, `Nothing found for "${needle}".`) : all.length ? t("这个筛选下没有会话。", "No conversations match this filter.") : t("本机还没有 Claude Code、Codex 或 Gemini CLI 的会话记录。", "There are no Claude Code, Codex or Gemini CLI conversations on this computer yet.")}</Empty>
+        <Empty>{needle ? t.format("没有找到“{0}”。", "Nothing found for \"{0}\".", needle) : all.length ? t("这个筛选下没有会话。", "No conversations match this filter.") : t("本机还没有 Claude Code、Codex 或 Gemini CLI 的会话记录。", "There are no Claude Code, Codex or Gemini CLI conversations on this computer yet.")}</Empty>
       ) : (
         <div className={cx(searching && "opacity-60")}>
           {groups.map(([path, rows]) => (
@@ -195,7 +195,7 @@ export function Sessions({ host }: { host: Host }) {
                               {hit.after}…
                             </span>
                           ) : (
-                            <span className="mt-0.5 block truncate text-xs text-ash-500">{[name(chat.tool), t(`${chat.messages} 条消息`, `${chat.messages} messages`), chat.model, used > 0 && `${compact(used)} tokens`, ago(chat.updated, t)].filter(Boolean).join(" · ")}</span>
+                            <span className="mt-0.5 block truncate text-xs text-ash-500">{[name(chat.tool), t.format("{0} 条消息", "{0} messages", chat.messages), chat.model, used > 0 && `${compact(used)} tokens`, ago(chat.updated, t)].filter(Boolean).join(" · ")}</span>
                           )}
                         </span>
                       </button>
@@ -210,7 +210,7 @@ export function Sessions({ host }: { host: Host }) {
           ))}
           {matched.length > limit && (
             <div className="flex justify-center">
-              <Button onClick={() => setLimit(limit + PAGE)}>{t(`显示更多（还有 ${matched.length - limit} 个）`, `Show more (${matched.length - limit} left)`)}</Button>
+              <Button onClick={() => setLimit(limit + PAGE)}>{t.format("显示更多（还有 {0} 个）", "Show more ({0} left)", matched.length - limit)}</Button>
             </div>
           )}
           <p className="mt-4 px-1 text-xs leading-5 text-ash-500">{t("会话只在本机读取，不会上传。暂不包含 OpenCode 等其他工具的会话。", "Conversations are read on this computer only and never uploaded. Other tools, such as OpenCode, are not covered yet.")}</p>
@@ -260,8 +260,8 @@ function ChatDialog({ chat, host, resume, resuming, close }: { chat: Chat; host:
     });
   const save = () =>
     run("export", async () => {
-      const file = await rpc<string>("export_session", { tool: chat.tool, path: chat.path, english: t.english });
-      host.notify(t(`已导出到下载文件夹：${folder(file)}`, `Saved to Downloads: ${folder(file)}`));
+      const file = await rpc<string>("export_session", { tool: chat.tool, path: chat.path, locale: t.locale });
+      host.notify(t.format("已导出到下载文件夹：{0}", "Saved to Downloads: {0}", folder(file)));
       await rpc("open_downloads").catch(() => {});
     });
 
@@ -288,7 +288,7 @@ function ChatDialog({ chat, host, resume, resuming, close }: { chat: Chat; host:
       }
     >
       <div className="space-y-3">
-        <p className="selectable text-xs leading-5 text-ash-500">{[name(chat.tool), chat.project, chat.model, t(`${chat.messages} 条消息`, `${chat.messages} messages`), bytes(chat.size), stamp(chat.updated)].filter(Boolean).join(" · ")}</p>
+        <p className="selectable text-xs leading-5 text-ash-500">{[name(chat.tool), chat.project, chat.model, t.format("{0} 条消息", "{0} messages", chat.messages), bytes(chat.size), stamp(chat.updated)].filter(Boolean).join(" · ")}</p>
         {command && <Command value={command} copied={copied === "resume"} copy={() => copy("resume", command)} />}
         {failure ? (
           <Problem>{failure}</Problem>
@@ -377,7 +377,7 @@ function TrashDialog({ host, close }: { host: Host; close: () => void }) {
               <ToolIcon tool={icon(row.tool)} small />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium">{row.title || t("未命名会话", "Untitled conversation")}</p>
-                <p className="truncate text-xs text-ash-500">{[row.project && folder(row.project), bytes(row.size), t(`${ago(row.deleted, t)}删除`, `deleted ${ago(row.deleted, t)}`)].filter(Boolean).join(" · ")}</p>
+                <p className="truncate text-xs text-ash-500">{[row.project && folder(row.project), bytes(row.size), t.format("{0}删除", "deleted {0}", ago(row.deleted, t))].filter(Boolean).join(" · ")}</p>
               </div>
               <Button
                 variant="ghost"

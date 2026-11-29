@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use serde::Serialize;
 use std::{
+    collections::HashMap,
     env, fs,
     path::{Path, PathBuf},
     process::Command,
@@ -539,19 +540,44 @@ fn shell_quote(value: &str) -> String {
 type LaunchEnvironment = (Vec<(&'static str, String)>, Option<String>);
 
 #[cfg(windows)]
-fn agy_environment(path: &Path) -> Result<LaunchEnvironment> {
-    let raw = crate::files::read(path)?.context("Antigravity 的启动设置不存在")?;
+fn launch_environment(path: &Path) -> Result<LaunchEnvironment> {
+    let raw = crate::files::read(path)?.context("工具的启动设置不存在")?;
     let mut vars = Vec::new();
     let mut model = None;
     for (name, val) in raw.lines().filter_map(|line| line.split_once('=')) {
         match name {
             "GEMINI_API_KEY" => vars.push(("GEMINI_API_KEY", val.to_owned())),
             "GOOGLE_GEMINI_BASE_URL" => vars.push(("GOOGLE_GEMINI_BASE_URL", val.to_owned())),
+            "GEMINI_MODEL" => vars.push(("GEMINI_MODEL", val.to_owned())),
             "DLAZY_AGY_MODEL" => model = Some(val.to_owned()),
             _ => {}
         }
     }
     Ok((vars, model))
+}
+
+/// Shell lines that export the connection from `env_file` when it exists. Gemini CLI ignores
+/// `~/.gemini/.env` in folders the user has not trusted, but always honours these variables.
+/// The values are read as data when the script runs, so a saved script never holds the key.
+#[cfg(unix)]
+fn env_script(env_file: &Path, first: Option<&str>) -> String {
+    let file = shell_quote(&env_file.to_string_lossy());
+    let set = first
+        .map(|arg| format!("    set -- {}\n", shell_quote(arg)))
+        .unwrap_or_default();
+    format!(
+        r#"if [ -f {file} ]; then
+{set}    while IFS='=' read -r name value; do
+        case "$name" in
+            GEMINI_API_KEY) export GEMINI_API_KEY="$value" ;;
+            GOOGLE_GEMINI_BASE_URL) export GOOGLE_GEMINI_BASE_URL="$value" ;;
+            GEMINI_MODEL) export GEMINI_MODEL="$value" ;;
+            DLAZY_AGY_MODEL) set -- "$@" --model "$value" ;;
+        esac
+    done < {file}
+fi
+"#
+    )
 }
 
 /// Runs a script in a new terminal window.
@@ -596,7 +622,14 @@ pub fn resume_args(tool: &str, session: &str) -> Option<Vec<String>> {
 }
 
 /// Opens a terminal in the session's folder and continues the session there.
-pub fn resume(tool: Tool, session: &str, project: &str, home: &Path, app_dir: &Path) -> Result<()> {
+pub fn resume(
+    tool: Tool,
+    session: &str,
+    project: &str,
+    home: &Path,
+    app_dir: &Path,
+    env_file: Option<&Path>,
+) -> Result<()> {
     let args = resume_args(tool.id, session).context("这个会话无法在终端继续")?;
     let paths = search_path(home);
     let Some(Program::Cli(program)) = locate(tool, home, &paths) else {
@@ -615,9 +648,12 @@ pub fn resume(tool: Tool, session: &str, project: &str, home: &Path, app_dir: &P
     #[cfg(unix)]
     {
         let body = format!(
-            "#!/bin/sh\nexport PATH={}\ncd {}\nexec {} {}\n",
+            "#!/bin/sh\nexport PATH={}\ncd {}\n{}exec {} {}\n",
             shell_quote(&path_env.to_string_lossy()),
             shell_quote(&folder.to_string_lossy()),
+            env_file
+                .map(|file| env_script(file, None))
+                .unwrap_or_default(),
             shell_quote(&program.to_string_lossy()),
             args.iter()
                 .map(|arg| shell_quote(arg))
@@ -631,13 +667,16 @@ pub fn resume(tool: Tool, session: &str, project: &str, home: &Path, app_dir: &P
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        Command::new(program)
+        let mut command = Command::new(program);
+        command
             .args(args)
             .current_dir(folder)
             .env("PATH", path_env)
-            .creation_flags(0x10)
-            .spawn()
-            .context("无法打开终端")?;
+            .creation_flags(0x10);
+        if let Some(file) = env_file {
+            command.envs(launch_environment(file)?.0);
+        }
+        command.spawn().context("无法打开终端")?;
     }
     Ok(())
 }
@@ -764,13 +803,18 @@ pub fn versions(home: &Path, refresh: bool) -> Vec<Installed> {
                 scope.spawn(move || Installed {
                     id: tool.id,
                     path: match program {
-                        Program::App(path) | Program::Cli(path) => path.to_string_lossy().into_owned(),
+                        Program::App(path) | Program::Cli(path) => {
+                            path.to_string_lossy().into_owned()
+                        }
                     },
                     version: version_of(program, home, path_env),
                 })
             })
             .collect();
-        asked.into_iter().filter_map(|job| job.join().ok()).collect()
+        asked
+            .into_iter()
+            .filter_map(|job| job.join().ok())
+            .collect()
     });
     if let Ok(mut known) = VERSIONS.lock() {
         *known = Some(list.clone());
@@ -778,7 +822,9 @@ pub fn versions(home: &Path, refresh: bool) -> Vec<Installed> {
     list
 }
 
-pub fn launch(tool: Tool, home: &Path, app_dir: &Path, agy_config: Option<&Path>) -> Result<()> {
+/// `env_file` holds the connection a terminal tool reads from its environment: Antigravity's
+/// launch settings, or Gemini CLI's `.env`.
+pub fn launch(tool: Tool, home: &Path, app_dir: &Path, env_file: Option<&Path>) -> Result<()> {
     let paths = search_path(home);
     let program = match locate(tool, home, &paths).context("没有找到工具，请安装后重新检测")?
     {
@@ -812,23 +858,9 @@ pub fn launch(tool: Tool, home: &Path, app_dir: &Path, agy_config: Option<&Path>
             shell_quote(&path_env.to_string_lossy()),
             shell_quote(&home.to_string_lossy())
         );
-        if let Some(config) = agy_config {
-            let profile = shell_quote(&profile);
-            // Read the current values as data. A saved launch script does not contain the key.
-            let env_file = shell_quote(&config.to_string_lossy());
-            body.push_str(&format!(
-                r#"if [ -f {env_file} ]; then
-    set -- {profile}
-    while IFS='=' read -r name value; do
-        case "$name" in
-            GEMINI_API_KEY) export GEMINI_API_KEY="$value" ;;
-            GOOGLE_GEMINI_BASE_URL) export GOOGLE_GEMINI_BASE_URL="$value" ;;
-            DLAZY_AGY_MODEL) set -- "$@" --model "$value" ;;
-        esac
-    done < {env_file}
-fi
-"#
-            ));
+        if let Some(file) = env_file {
+            let agy = tool.id == "agy";
+            body.push_str(&env_script(file, agy.then_some(profile.as_str())));
         }
         body.push_str(&format!(
             "exec {}{} \"$@\"\n",
@@ -852,9 +884,11 @@ fi
             .current_dir(home)
             .env("PATH", path_env)
             .creation_flags(0x10);
-        if let Some(config) = agy_config {
-            command.arg(profile);
-            let (vars, model) = agy_environment(config)?;
+        if let Some(file) = env_file {
+            if tool.id == "agy" {
+                command.arg(profile);
+            }
+            let (vars, model) = launch_environment(file)?;
             command.envs(vars);
             if let Some(model) = model {
                 command.arg("--model").arg(model);
@@ -865,9 +899,265 @@ fi
     Ok(())
 }
 
+/// A running program: its process id, how many seconds ago it started and its command line.
+struct Process {
+    pid: u32,
+    age: u64,
+    command: String,
+}
+
+/// `[[dd-]hh:]mm:ss`, as `ps` prints the time since a process started.
+#[cfg(unix)]
+fn elapsed(text: &str) -> Option<u64> {
+    let (days, clock) = match text.split_once('-') {
+        Some((days, clock)) => (days.parse::<u64>().ok()?, clock),
+        None => (0, text),
+    };
+    let parts = clock
+        .split(':')
+        .map(|part| part.parse::<u64>().ok())
+        .collect::<Option<Vec<_>>>()?;
+    if parts.is_empty() || parts.len() > 3 {
+        return None;
+    }
+    Some(days * 86_400 + parts.iter().fold(0, |total, part| total * 60 + part))
+}
+
+#[cfg(unix)]
+fn processes() -> Vec<Process> {
+    let Ok(out) = Command::new("ps")
+        .args(["-A", "-ww", "-o", "pid=", "-o", "etime=", "-o", "args="])
+        .output()
+    else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let pid = fields.next()?.parse().ok()?;
+            let age = elapsed(fields.next()?)?;
+            // The command line is whatever follows the second column, spaces included.
+            let rest = line.trim_start();
+            let rest = rest[rest.find(char::is_whitespace)?..].trim_start();
+            let rest = rest[rest.find(char::is_whitespace)?..].trim_start();
+            Some(Process {
+                pid,
+                age,
+                command: rest.to_owned(),
+            })
+        })
+        .collect()
+}
+
+#[cfg(windows)]
+fn processes() -> Vec<Process> {
+    use std::os::windows::process::CommandExt;
+    let script = "Get-Process | Where-Object Path | ForEach-Object { '{0}|{1}|{2}' -f $_.Id, [int]((Get-Date) - $_.StartTime).TotalSeconds, $_.Path }";
+    let Ok(out) = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .creation_flags(0x0800_0000)
+        .output()
+    else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.trim().splitn(3, '|');
+            Some(Process {
+                pid: fields.next()?.parse().ok()?,
+                age: fields.next()?.parse().ok()?,
+                command: fields.next()?.to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// `command` runs `path`: it starts with it, followed by its arguments if any.
+fn runs(command: &str, path: &str) -> bool {
+    command
+        .strip_prefix(path)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+}
+
+/// Whether a process belongs to the program dlazy would start for the tool. Copies the tool
+/// bundles inside other apps, such as the Codex inside ChatGPT, do not count.
+fn belongs(program: &Program, command: &str) -> bool {
+    match program {
+        Program::App(app) => {
+            let app = app.to_string_lossy();
+            if cfg!(target_os = "macos") {
+                // The app itself, not its helpers in Contents/Frameworks.
+                command.starts_with(&format!("{app}/Contents/MacOS/"))
+            } else {
+                runs(command, &app)
+            }
+        }
+        Program::Cli(path) => {
+            let mut names = vec![path.to_string_lossy().into_owned()];
+            if let Ok(real) = fs::canonicalize(path) {
+                names.push(real.to_string_lossy().into_owned());
+            }
+            let file = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned());
+            // Typed at a prompt the program shows up by name; scripts run under their interpreter.
+            let script = command
+                .split_once(' ')
+                .filter(|(first, _)| {
+                    let first = first.rsplit(['/', '\\']).next().unwrap_or(first);
+                    matches!(
+                        first,
+                        "node" | "node.exe" | "bun" | "deno" | "python3" | "python"
+                    )
+                })
+                .map(|(_, rest)| rest);
+            names
+                .iter()
+                .any(|name| runs(command, name) || script.is_some_and(|rest| runs(rest, name)))
+                || file.is_some_and(|file| runs(command, &file))
+        }
+    }
+}
+
+/// How long ago, in seconds, the oldest running copy of each installed tool started.
+pub fn running(home: &Path) -> HashMap<&'static str, u64> {
+    let paths = search_path(home);
+    let programs: Vec<_> = TOOLS
+        .iter()
+        .filter_map(|tool| Some((tool.id, locate(*tool, home, &paths)?)))
+        .collect();
+    let mut found = HashMap::new();
+    for process in processes() {
+        for (id, program) in &programs {
+            if belongs(program, &process.command) {
+                let age = found.entry(*id).or_insert(0);
+                *age = process.age.max(*age);
+            }
+        }
+    }
+    found
+}
+
+/// Quits a running desktop app and opens it again, so it reads its new configuration. A
+/// command-line tool is opened in a new terminal instead: closing the user's own terminal
+/// sessions could lose their work. Returns whether the earlier copy was closed.
+pub fn restart(tool: Tool, home: &Path, app_dir: &Path, env_file: Option<&Path>) -> Result<bool> {
+    let paths = search_path(home);
+    let program = locate(tool, home, &paths).context("没有找到工具，请安装后重新检测")?;
+    let Program::App(app) = &program else {
+        launch(tool, home, app_dir, env_file)?;
+        return Ok(false);
+    };
+    let alive = || {
+        processes()
+            .into_iter()
+            .filter(|process| belongs(&program, &process.command))
+            .map(|process| process.pid)
+            .collect::<Vec<_>>()
+    };
+    let pids = alive();
+    if !pids.is_empty() {
+        #[cfg(target_os = "macos")]
+        {
+            // Asking the app to quit lets it save its state, as choosing Quit would.
+            let script = format!(
+                "tell application \"{}\" to quit",
+                app.to_string_lossy()
+                    .replace('\\', "\\\\")
+                    .replace('"', "\\\"")
+            );
+            Command::new("/usr/bin/osascript")
+                .args(["-e", &script])
+                .output()?;
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        for pid in &pids {
+            Command::new("kill").arg(pid.to_string()).output()?;
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let mut command = Command::new("taskkill");
+            for pid in &pids {
+                command.arg("/PID").arg(pid.to_string());
+            }
+            command.creation_flags(0x0800_0000).output()?;
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while !alive().is_empty() {
+            if std::time::Instant::now() > deadline {
+                anyhow::bail!(
+                    "{} 没有退出，可能有未保存的内容。请先手动退出，再点启动",
+                    tool.name
+                );
+            }
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+    }
+    launch(tool, home, app_dir, env_file)?;
+    Ok(!pids.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn reads_the_time_since_a_process_started() {
+        assert_eq!(elapsed("05"), Some(5));
+        assert_eq!(elapsed("24:16"), Some(24 * 60 + 16));
+        assert_eq!(elapsed("03:59:14"), Some(3 * 3600 + 59 * 60 + 14));
+        assert_eq!(
+            elapsed("44-02:46:46"),
+            Some(44 * 86_400 + 2 * 3600 + 46 * 60 + 46)
+        );
+        assert_eq!(elapsed("x"), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn counts_the_app_itself_and_not_tools_it_bundles() {
+        let app = Program::App("/Applications/ChatGPT.app".into());
+        assert!(belongs(
+            &app,
+            "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT"
+        ));
+        assert!(!belongs(&app, "/Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Helpers/x --type=gpu"));
+        let cli = Program::Cli("/opt/bin/codex".into());
+        assert!(belongs(&cli, "node /opt/bin/codex resume 1"));
+        assert!(belongs(&cli, "codex"));
+        assert!(belongs(&cli, "/opt/bin/codex --model x"));
+        assert!(!belongs(&cli, "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex app-server"));
+        assert!(!belongs(&cli, "/opt/bin/codex-helper"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn launch_script_exports_the_connection_from_the_env_file() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("it's .env");
+        fs::write(
+            &file,
+            "OTHER=1\nGEMINI_API_KEY=sk-fixture\nGOOGLE_GEMINI_BASE_URL=https://dlazy.com/gemini\nGEMINI_MODEL=gemini-fixture\n",
+        )?;
+        let script = format!(
+            "{}echo \"$GEMINI_API_KEY $GOOGLE_GEMINI_BASE_URL $GEMINI_MODEL ${{OTHER:-unset}} $#\"",
+            env_script(&file, None)
+        );
+        let out = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(script)
+            .env_clear()
+            .output()?;
+        assert_eq!(
+            String::from_utf8(out.stdout)?.trim(),
+            "sk-fixture https://dlazy.com/gemini gemini-fixture unset 0"
+        );
+        Ok(())
+    }
 
     #[test]
     fn newest_version_comes_first() -> Result<()> {
@@ -898,7 +1188,10 @@ mod tests {
             assert_eq!(version_in(printed).as_deref(), Some(version), "{printed}");
         }
         assert_eq!(version_in("command not found"), None);
-        assert_eq!(resume_args("codex", "abc"), Some(vec!["resume".into(), "abc".into()]));
+        assert_eq!(
+            resume_args("codex", "abc"),
+            Some(vec!["resume".into(), "abc".into()])
+        );
         assert_eq!(resume_args("opencode", "abc"), None);
     }
 

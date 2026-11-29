@@ -97,12 +97,12 @@ export function Usage({ page }: { page: (id: string) => void }) {
   }
   const everything = Math.max(1, total(view.sum));
   const shownBucket = focus === undefined ? undefined : view.chart[focus];
-  const title = (key: string) => (key === "\u0000" ? t(`其他 ${rest.length} 项`, `${rest.length} others`) : by === "tool" ? (AGENT[key] ?? key) : by === "project" ? (key ? folder(key) : t("未知项目", "Unknown project")) : key || t("未知模型", "Unknown model"));
+  const title = (key: string) => (key === "\u0000" ? t.format("其他 {0} 项", "{0} others", rest.length) : by === "tool" ? (AGENT[key] ?? key) : by === "project" ? (key ? folder(key) : t("未知项目", "Unknown project")) : key || t("未知模型", "Unknown model"));
   const marks = view.chart.length <= 8 ? view.chart.map((_, at) => at) : [0, Math.floor((view.chart.length - 1) / 2), view.chart.length - 1];
 
   return (
     <>
-      <PageHead eyebrow="Usage" title={t("本机", "Token")} accent={t("用量", "usage")} text={t("把各个工具留在本机的会话记录加起来：用了多少 token、用在哪个工具、哪个模型、哪个项目上。", "The conversation files on this computer, added up: how many tokens were used, and on which tool, model and project.")}>
+      <PageHead eyebrow={t("用量", "Usage")} title={t("本机用量", "Local token usage")} text={t("把各个工具留在本机的会话记录加起来：用了多少 token、用在哪个工具、哪个模型、哪个项目上。", "The conversation files on this computer, added up: how many tokens were used, and on which tool, model and project.")}>
         <Figures
           rows={[
             [t("会话", "Sessions"), chats ? view.sessions : "–"],
@@ -176,7 +176,7 @@ export function Usage({ page }: { page: (id: string) => void }) {
                   <h2 className="font-display text-[15px] font-semibold">{range === "today" ? t("今天每小时", "Today by the hour") : view.chart[0]?.key.length === 7 ? t("每月用量", "By month") : t("每日用量", "By day")}</h2>
                   <p className="min-w-0 truncate text-xs tabular-nums text-ash-600" aria-live="polite">
                     {shownBucket ? (
-                      `${shownBucket.label} · ${t("输入", "in")} ${compact(shownBucket.input)} · ${t("输出", "out")} ${compact(shownBucket.output)} · ${t("缓存", "cache")} ${compact(shownBucket.cache_read + shownBucket.cache_write)} · ${t(`${shownBucket.requests} 次请求`, `${shownBucket.requests} requests`)}`
+                      `${shownBucket.label} · ${t("输入", "in")} ${compact(shownBucket.input)} · ${t("输出", "out")} ${compact(shownBucket.output)} · ${t("缓存", "cache")} ${compact(shownBucket.cache_read + shownBucket.cache_write)} · ${t.format("{0} 次请求", "{0} requests", shownBucket.requests)}`
                     ) : (
                       <span className="flex items-center gap-3">
                         {(
@@ -265,7 +265,7 @@ export function Usage({ page }: { page: (id: string) => void }) {
                         <span className="text-right text-[13px] tabular-nums" title={total(sum).toLocaleString("en-US")}>
                           {compact(total(sum))}
                         </span>
-                        <span className="text-right text-xs tabular-nums text-ash-500">{t(`${compact(sum.requests)} 次请求`, `${compact(sum.requests)} req`)}</span>
+                        <span className="text-right text-xs tabular-nums text-ash-500">{t.format("{0} 次请求", "{0} req", compact(sum.requests))}</span>
                         <span className="text-right text-xs tabular-nums text-ash-500">{share < 0.1 ? "<0.1" : share.toFixed(1)}%</span>
                       </li>
                     );

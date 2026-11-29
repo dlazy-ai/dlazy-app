@@ -6,7 +6,9 @@ use std::path::Path;
 
 const FILE: &str = "settings.json";
 /// `system` follows the language of the computer.
-const LANGUAGES: [&str; 3] = ["system", "zh", "en"];
+const LANGUAGES: &[&str] = &[
+    "system", "en", "zh", "zh-TW", "ja", "ko", "ru", "es", "fr", "de", "pt",
+];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -25,9 +27,13 @@ impl Default for Settings {
     }
 }
 
+pub fn supported_locale(locale: &str) -> bool {
+    locale != "system" && LANGUAGES.contains(&locale)
+}
+
 impl Settings {
     pub fn valid(&self) -> bool {
-        LANGUAGES.contains(&self.language.as_str())
+        self.language == "system" || supported_locale(&self.language)
     }
 
     /// A missing or unreadable file means the defaults.
@@ -62,12 +68,15 @@ mod tests {
         assert_eq!(Settings::load(dir.path()), Settings::default());
         assert!(Settings::default().auto_update);
 
-        let chosen = Settings {
-            auto_update: false,
-            language: "en".into(),
-        };
-        chosen.save(dir.path()).unwrap();
-        assert_eq!(Settings::load(dir.path()), chosen);
+        for &language in LANGUAGES {
+            let chosen = Settings {
+                auto_update: false,
+                language: language.into(),
+            };
+            assert!(chosen.valid());
+            chosen.save(dir.path()).unwrap();
+            assert_eq!(Settings::load(dir.path()), chosen);
+        }
 
         // A file from a newer version, or one edited by hand.
         std::fs::write(dir.path().join(FILE), r#"{"language":"xx","later":true}"#).unwrap();

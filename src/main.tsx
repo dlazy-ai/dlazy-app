@@ -11,7 +11,7 @@ import { CARD, Loading, PageHead, Figures, ROW, SearchBox, type Host } from "./k
 import { Library } from "./library";
 import { Sessions } from "./sessions";
 import { Settings } from "./settings";
-import { Toolbox } from "./toolbox";
+import { LaunchButton, Toolbox } from "./toolbox";
 import { useUpdate } from "./updates";
 import { Usage } from "./usage";
 import { Button, Chip, Dialog, IconButton, Menu, Segmented, Select, Toast, cx, type Notice } from "./ui";
@@ -23,7 +23,9 @@ type Open = { kind: "apply" | "restore"; id: string } | { kind: "bind" } | { kin
 
 const role = (id: string, t: T) => ({ owner: t("所有者", "Owner"), admin: t("管理员", "Admin"), member: t("成员", "Member") })[id] ?? id;
 
-function ToolRow({ tool, peer, busy, act }: { tool: Tool; peer?: Tool; busy: string; act: (action: "launch" | "download" | "apply" | "restore") => void }) {
+type Action = "launch" | "restart" | "download" | "apply" | "restore";
+
+function ToolRow({ tool, peer, stale, busy, act }: { tool: Tool; peer?: Tool; stale: boolean; busy: string; act: (action: Action) => void }) {
   const t = useT();
   const applied = tool.applied;
   const kind = tool.desktop ? t("桌面应用", "Desktop app") : t("命令行工具", "Command-line tool");
@@ -51,14 +53,12 @@ function ToolRow({ tool, peer, busy, act }: { tool: Tool; peer?: Tool; busy: str
           )}
         </div>
         <p className="mt-0.5 truncate text-[13px] text-ash-600">
-          {[...(applied ? [t.displayName(applied.team_name), applied.key_name, applied.model ?? t("默认模型", "Default model")] : [t.displayName(tool.vendor), kind]), tool.shares && peer && t(`与 ${peer.name} 共用配置`, `Shares ${peer.name}'s configuration`)].filter(Boolean).join(" · ")}
+          {[...(applied ? [t.displayName(applied.team_name), applied.key_name, applied.model ?? t("默认模型", "Default model")] : [t.displayName(tool.vendor), kind]), tool.shares && peer && t.format("与 {0} 共用配置", "Shares {0}'s configuration", peer.name)].filter(Boolean).join(" · ")}
         </p>
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
         {tool.installed ? (
-          <Button variant="ghost" icon={<Play aria-hidden="true" />} loading={busy === `launch:${tool.id}`} disabled={!!busy} onClick={() => act("launch")}>
-            {t("启动", "Launch")}
-          </Button>
+          <LaunchButton tool={tool} stale={stale} busy={busy} act={act} />
         ) : (
           <Button icon={<Download aria-hidden="true" />} disabled={!!busy} onClick={() => act("download")}>
             {t("下载安装", "Get it")}
@@ -112,6 +112,10 @@ function App() {
   const secret = useRef<HTMLInputElement>(null);
   const idle = useRef(true);
   idle.current = !busy && !open;
+  // When each tool's configuration last changed, and when its running copy started, in ms.
+  const [changed, setChanged] = useState<Record<string, number>>({});
+  const [started, setStarted] = useState<Record<string, number>>({});
+  const seen = useRef<Record<string, string> | undefined>(undefined);
 
   function report(error: unknown) {
     const message = String(error);
@@ -139,8 +143,34 @@ function App() {
   }
 
   async function refreshTools() {
-    setTools(await rpc<Tool[]>("list_tools"));
+    const list = await rpc<Tool[]>("list_tools");
+    // A connection that was added, replaced or removed, here or by another program.
+    const now: Record<string, string> = Object.fromEntries(list.map((tool) => [tool.id, tool.applied ? JSON.stringify({ ...tool.applied, conflict: undefined }) : ""]));
+    const before = seen.current;
+    seen.current = now;
+    if (before) touch(list, list.filter((tool) => before[tool.id] !== undefined && before[tool.id] !== now[tool.id]).map((tool) => tool.id));
+    setTools(list);
+    void refreshRunning();
   }
+  /** Marks the tools, and the tools that read the same configuration, as changed just now. */
+  function touch(list: Tool[], ids: string[]) {
+    const all = new Set(ids.flatMap((id) => [id, ...list.filter((tool) => tool.shares === id || list.find((other) => other.id === id)?.shares === tool.id).map((tool) => tool.id)]));
+    if (!all.size) return;
+    const at = Date.now();
+    setChanged((current) => ({ ...current, ...Object.fromEntries([...all].map((id) => [id, at])) }));
+  }
+  async function refreshRunning() {
+    try {
+      const ages = await rpc<Record<string, number>>("running_tools");
+      const at = Date.now();
+      setStarted(Object.fromEntries(Object.entries(ages).map(([id, age]) => [id, at - age * 1000])));
+    } catch {
+      // Without process details every tool keeps its Launch button.
+    }
+  }
+  // A running copy that started before the last change still has the old configuration.
+  // `ps` counts whole seconds, so a copy started within the same second counts as new.
+  const stale = (tool: Tool) => changed[tool.id] !== undefined && started[tool.id] !== undefined && started[tool.id] < changed[tool.id] - 1500;
   async function loadKeys(id: string) {
     const result = await rpc<{ keys: Key[] }>("team_keys", { orgId: id });
     setOrgId(id);
@@ -171,6 +201,16 @@ function App() {
     window.addEventListener("focus", focus);
     return () => window.removeEventListener("focus", focus);
   }, []);
+
+  // Picks up a tool the user quit or restarted on their own, so its button turns back to Launch.
+  const watching = Object.keys(changed).length > 0;
+  useEffect(() => {
+    if (!watching) return;
+    const timer = setInterval(() => {
+      if (idle.current) void refreshRunning();
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [watching]);
 
   useEffect(() => {
     if (!pending) return;
@@ -206,7 +246,7 @@ function App() {
     return () => clearTimeout(timer);
   }, [notice]);
 
-  const page = (id: string) => void run("page", () => rpc("open_page", { page: id }));
+  const page = (id: string) => void run("page", () => rpc("open_page", { page: id, locale: t.locale }));
   const signIn = () =>
     void run("login", async () => {
       await rpc("start_login");
@@ -245,11 +285,25 @@ function App() {
           await refreshTools();
         }
       },
-      t(`已恢复 ${tool.name} 原来的配置，重新启动工具后生效。`, `${tool.name} is back to its original configuration. Restart the tool for it to take effect.`),
+      t.format("已恢复 {0} 原来的配置，重新启动工具后生效。", "{0} is back to its original configuration. Restart the tool for it to take effect.", tool.name),
     );
   }
-  function act(tool: Tool, action: "launch" | "download" | "apply" | "restore") {
-    if (action === "launch") void run(`launch:${tool.id}`, () => rpc("launch_tool", { toolId: tool.id }), t(`正在打开 ${tool.name}…`, `Opening ${tool.name}…`));
+  function restart(tool: Tool) {
+    void run(`restart:${tool.id}`, async () => {
+      const closed = await rpc<boolean>("restart_tool", { toolId: tool.id });
+      setChanged(({ [tool.id]: _, ...rest }) => rest);
+      setNotice({
+        message: closed
+          ? t.format("已重启 {0}，新的配置已生效。", "{0} restarted with the new configuration.", tool.name)
+          : t.format("已在新的终端窗口打开 {0}。之前打开的 {1} 还在用旧配置，可以退出它。", "{0} opened in a new terminal window. The {1} you had open still uses the old configuration, so you can quit it.", tool.name, tool.name),
+        error: false,
+      });
+      await refreshRunning();
+    });
+  }
+  function act(tool: Tool, action: Action) {
+    if (action === "launch") void run(`launch:${tool.id}`, () => rpc("launch_tool", { toolId: tool.id }), t.format("正在打开 {0}…", "Opening {0}…", tool.name));
+    else if (action === "restart") restart(tool);
     else if (action === "download") page(tool.id);
     else if (action === "apply") setOpen({ kind: "apply", id: tool.id });
     else if (tool.applied?.conflict) setOpen({ kind: "restore", id: tool.id });
@@ -413,7 +467,7 @@ function App() {
         {view === "settings" ? (
           <Settings page={page} report={report} />
         ) : view === "tools" ? (
-          <Toolbox tools={tools} refresh={refreshTools} page={page} launch={(tool) => act(tool, "launch")} busy={busy} host={host} />
+          <Toolbox tools={tools} refresh={refreshTools} page={page} launch={(tool, action) => act(tool, action)} stale={stale} busy={busy} host={host} />
         ) : view === "chats" ? (
           <Sessions host={host} />
         ) : view === "library" ? (
@@ -422,7 +476,7 @@ function App() {
           <Usage page={page} />
         ) : view === "bind" ? (
           <>
-            <PageHead eyebrow="Desktop" title={t("为 AI 工具接入", "Connect your AI tools to")} accent="dlazy" text={t("选一把 API Key，一键写进本机的 AI 工具。不想用了，随时一键恢复原样。", "Pick an API key and write it into the AI tools on this computer in one click. One more click puts everything back.")}>
+            <PageHead eyebrow={t("桌面版", "Desktop")} title={t("为 AI 工具接入 dlazy", "Connect your AI tools to dlazy")} text={t("选一把 API Key，一键写进本机的 AI 工具。不想用了，随时一键恢复原样。", "Pick an API key and write it into the AI tools on this computer in one click. One more click puts everything back.")}>
               <Figures
                 rows={[
                   [t("已安装", "Installed"), tools ? installed : "–"],
@@ -475,14 +529,14 @@ function App() {
                   )}
                   <ul className={CARD}>
                     {group.rows.map((tool) => (
-                      <ToolRow key={tool.id} tool={tool} peer={peer(tool)} busy={busy} act={(action) => act(tool, action)} />
+                      <ToolRow key={tool.id} tool={tool} peer={peer(tool)} stale={stale(tool)} busy={busy} act={(action) => act(tool, action)} />
                     ))}
                   </ul>
                 </section>
               ))
             ) : (
               <p className={cx(CARD, "px-5 py-12 text-center text-sm text-ash-600")}>{needle
-                  ? t(`没有找到“${search.trim()}”。`, `Nothing found for "${search.trim()}".`)
+                  ? t.format("没有找到“{0}”。", "Nothing found for \"{0}\".", search.trim())
                   : filter === "applied"
                     ? t("还没有接入任何工具。", "No tools are connected yet.")
                     : filter === "installed"
@@ -493,9 +547,9 @@ function App() {
         ) : (
           <>
             <div className="mb-8">
-              <p className="eyebrow">Teams</p>
+              <p className="eyebrow">{t("团队", "Teams")}</p>
               <h1 className="mt-3 font-display text-[34px] font-bold leading-[1.1] tracking-tight">
-                {t("团队与", "Teams &")} <span className="font-pixel font-normal tracking-normal text-primary">{t("API Key", "API keys")}</span>
+                {t("团队与 API Key", "Teams and API keys")}
               </h1>
               <p className="mt-3 max-w-xl text-[15px] leading-6 text-ash-600">{t("切换团队，查看可以用来接入 AI 工具的 API Key。", "Switch teams and see the API keys you can connect AI tools with.")}</p>
             </div>
@@ -594,7 +648,9 @@ function App() {
           close={() => setOpen(undefined)}
           done={() => {
             setOpen(undefined);
-            setNotice({ message: t(`${active.name} 已接入 dlazy，重新启动工具后生效。`, `${active.name} is connected to dlazy. Restart the tool for it to take effect.`), error: false });
+            // Also when the same key and model were chosen again.
+            touch(all, [active.id]);
+            setNotice({ message: t.format("{0} 已接入 dlazy，重新启动工具后生效。", "{0} is connected to dlazy. Restart the tool for it to take effect.", active.name), error: false });
             refreshTools().catch(report);
           }}
           failed={(message) => {
@@ -622,7 +678,7 @@ function App() {
 
       {open?.kind === "restore" && active && (
         <Dialog
-          title={t(`恢复 ${active.name}`, `Restore ${active.name}`)}
+          title={t.format("恢复 {0}", "Restore {0}", active.name)}
           lead={<ToolIcon tool={active} />}
           close={close}
           footer={
@@ -636,7 +692,7 @@ function App() {
             </>
           }
         >
-          <p className="text-sm leading-6 text-ash-600">{t(`${active.name} 的配置在接入之后又被修改过。恢复会回到接入之前的样子，这些改动会被覆盖。`, `${active.name}'s configuration was changed after it was connected. Restoring goes back to how it was before connecting, and those changes are lost.`)}</p>
+          <p className="text-sm leading-6 text-ash-600">{t.format("{0} 的配置在接入之后又被修改过。恢复会回到接入之前的样子，这些改动会被覆盖。", "{0}'s configuration was changed after it was connected. Restoring goes back to how it was before connecting, and those changes are lost.", active.name)}</p>
         </Dialog>
       )}
 

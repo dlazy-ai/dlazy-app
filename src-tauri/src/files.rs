@@ -296,7 +296,11 @@ mod tests {
             "team".into(),
             None,
             vec![
-                (config.clone(), Some("original".into()), "original+key".into()),
+                (
+                    config.clone(),
+                    Some("original".into()),
+                    "original+key".into(),
+                ),
                 (created.clone(), None, "key".into()),
             ],
         )?;

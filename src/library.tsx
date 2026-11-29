@@ -72,7 +72,7 @@ export function Library({ host }: { host: Host }) {
 
   return (
     <>
-      <PageHead eyebrow="Library" title={t("一处保存，", "Keep it once,")} accent={t("处处可用", "use it everywhere")} text={t("把常用的指令、MCP 服务和技能存在这里，再勾选要用它们的工具。换一个工具，不用再配一遍。", "Keep the instructions, MCP servers and skills you rely on here, then tick the tools that should use them. A new tool needs no second setup.")}>
+      <PageHead eyebrow={t("资源库", "Library")} title={t("一处保存，处处可用", "Save once, use everywhere")} text={t("把常用的指令、MCP 服务和技能存在这里，再勾选要用它们的工具。换一个工具，不用再配一遍。", "Keep the instructions, MCP servers and skills you rely on here, then tick the tools that should use them. A new tool needs no second setup.")}>
         <Figures
           rows={[
             [t("指令", "Instructions"), counts.prompts ?? "–"],
@@ -145,14 +145,14 @@ function PromptsTab({ host, count }: TabProps) {
                 <div className="min-w-0 flex-1">
                   <h3 className="truncate font-display text-[15px] font-semibold">{prompt.name}</h3>
                   <p className="mt-0.5 truncate text-xs text-ash-500">
-                    {t(`${prompt.content.length} 字`, `${prompt.content.length} characters`)} · {ago(prompt.updated, t)} · {prompt.content.replace(/^#+\s*/, "").split("\n")[0]}
+                    {t.format("{0} 字", "{0} characters", prompt.content.length)} · {ago(prompt.updated, t)} · {prompt.content.replace(/^#+\s*/, "").split("\n")[0]}
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
                   <Button icon={<Send aria-hidden="true" />} disabled={!!busy} onClick={() => setOpen({ kind: "write", prompt })}>
                     {t("写入工具", "Put into tools")}
                   </Button>
-                  <IconButton label={t(`编辑 ${prompt.name}`, `Edit ${prompt.name}`)} disabled={!!busy} onClick={() => setOpen({ kind: "edit", prompt })}>
+                  <IconButton label={t.format("编辑 {0}", "Edit {0}", prompt.name)} disabled={!!busy} onClick={() => setOpen({ kind: "edit", prompt })}>
                     <Pencil aria-hidden="true" />
                   </IconButton>
                   <Confirm label={t("删除", "Delete")} sure={t("确认删除", "Really delete")} busy={busy === `delete:${prompt.id}`} disabled={!!busy} icon={<Trash2 aria-hidden="true" />} onConfirm={() => void act(`delete:${prompt.id}`, () => rpc("delete_prompt", { id: prompt.id }), t("已删除这条指令", "The instruction was deleted"))} />
@@ -174,7 +174,7 @@ function PromptsTab({ host, count }: TabProps) {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <h3 className="truncate font-display text-[15px] font-semibold">{AGENT[target.tool] ?? target.tool}</h3>
-                    {filled ? <Chip tone="success">{t(`${target.content.length} 字`, `${target.content.length} characters`)}</Chip> : <Chip>{t("还没有内容", "Empty")}</Chip>}
+                    {filled ? <Chip tone="success">{t.format("{0} 字", "{0} characters", target.content.length)}</Chip> : <Chip>{t("还没有内容", "Empty")}</Chip>}
                   </div>
                   <p className="selectable mt-0.5 truncate font-mono text-xs text-ash-500" title={target.path}>
                     {target.path}
@@ -182,7 +182,7 @@ function PromptsTab({ host, count }: TabProps) {
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
                   {filled && (
-                    <Button variant="ghost" icon={<FilePlus2 aria-hidden="true" />} disabled={!!busy} onClick={() => setOpen({ kind: "edit", name: t(`${AGENT[target.tool]} 的指令`, `${AGENT[target.tool]} instructions`), content: target.content })}>
+                    <Button variant="ghost" icon={<FilePlus2 aria-hidden="true" />} disabled={!!busy} onClick={() => setOpen({ kind: "edit", name: t.format("{0} 的指令", "{0} instructions", AGENT[target.tool]), content: target.content })}>
                       {t("存入资源库", "Keep in library")}
                     </Button>
                   )}
@@ -221,7 +221,7 @@ function PromptsTab({ host, count }: TabProps) {
               async () => {
                 for (const tool of tools) await rpc("write_instruction", { tool, content: open.prompt.content });
               },
-              t(`已写入 ${tools.length} 个工具`, `Written into ${tools.length} ${tools.length === 1 ? "tool" : "tools"}`),
+              tools.length === 1 ? t("已写入 1 个工具", "Written into 1 tool") : t.format("已写入 {0} 个工具", "Written into {0} tools", tools.length),
             );
             if (done) close();
           }}
@@ -285,7 +285,7 @@ function PromptDialog({ prompt, name: firstName, content: firstContent, busy, cl
             </Field>
           )}
         </div>
-        <Field label={t("内容", "Text")} hint={t(`${content.length} 字 · 支持 Markdown`, `${content.length} characters · Markdown`)}>
+        <Field label={t("内容", "Text")} hint={t.format("{0} 字 · 支持 Markdown", "{0} characters · Markdown", content.length)}>
           <textarea name="content" aria-label={t("内容", "Text")} rows={14} value={content} onChange={(event) => setContent(event.target.value)} placeholder={t("告诉 AI 工具你希望它怎样工作…", "Tell the AI tool how you want it to work…")} className={AREA} spellCheck={false} />
         </Field>
       </div>
@@ -306,12 +306,12 @@ function WriteDialog({ prompt, targets, busy, close, write }: { prompt: Prompt; 
         <>
           <Button onClick={close}>{t("取消", "Cancel")}</Button>
           <Button variant="primary" loading={busy} disabled={!picked.length} onClick={() => write(picked)}>
-            {t(`写入（${picked.length}）`, `Write (${picked.length})`)}
+            {t.format("写入（{0}）", "Write ({0})", picked.length)}
           </Button>
         </>
       }
     >
-      <p className="mb-3 text-sm leading-6 text-ash-600">{t(`把“${prompt.name}”写成下面这些工具的指令文件：`, `Make "${prompt.name}" the instruction file of these tools:`)}</p>
+      <p className="mb-3 text-sm leading-6 text-ash-600">{t.format("把“{0}”写成下面这些工具的指令文件：", "Make \"{0}\" the instruction file of these tools:", prompt.name)}</p>
       <ul className="overflow-hidden rounded-xl border border-line-light">
         {targets.map((target) => {
           const same = target.content === prompt.content;
@@ -329,7 +329,7 @@ function WriteDialog({ prompt, targets, busy, close, write }: { prompt: Prompt; 
           );
         })}
       </ul>
-      {replaced.length > 0 && <p className="mt-3 text-xs leading-5 text-ash-500">{t(`${replaced.map((target) => AGENT[target.tool]).join("、")} 原有的指令会被整份替换，旧内容自动备份。`, `The current instructions of ${replaced.map((target) => AGENT[target.tool]).join(", ")} are replaced as a whole. The old text is backed up first.`)}</p>}
+      {replaced.length > 0 && <p className="mt-3 text-xs leading-5 text-ash-500">{t.format("{0} 原有的指令会被整份替换，旧内容自动备份。", "The current instructions of {0} are replaced as a whole. The old text is backed up first.", replaced.map((target) => AGENT[target.tool]).join(t.locale.startsWith("zh") ? "、" : ", "))}</p>}
     </Dialog>
   );
 }
@@ -342,7 +342,7 @@ function FileDialog({ target, busy, close, save }: { target: Target; busy: boole
   return (
     <Dialog
       wide
-      title={t(`${name} 的指令文件`, `${name} instruction file`)}
+      title={t.format("{0} 的指令文件", "{0} instruction file", name)}
       lead={<ToolIcon small tool={{ id: target.tool, name }} />}
       close={close}
       footer={
@@ -411,7 +411,7 @@ function McpTab({ host, count }: TabProps) {
             onClick={() =>
               void act("import", async () => {
                 const added = await rpc<number>("import_mcp");
-                host.notify(added ? t(`已从工具中导入 ${added} 个服务`, `${added} ${added === 1 ? "server" : "servers"} imported from the tools`) : t("工具里没有新的服务可导入", "The tools have no new servers to import"));
+                host.notify(added ? (added === 1 ? t("已从工具中导入 1 个服务", "1 server imported from the tools") : t.format("已从工具中导入 {0} 个服务", "{0} servers imported from the tools", added)) : t("工具里没有新的服务可导入", "The tools have no new servers to import"));
               })
             }
           >
@@ -464,7 +464,7 @@ function McpTab({ host, count }: TabProps) {
                   return (
                     <span key={reader.tool} className="flex justify-center">
                       <Tick
-                        label={unfit ? t("Codex 不支持 SSE 类型的服务", "Codex has no support for SSE servers") : t(`在 ${AGENT[reader.tool]} 中${on ? "停用" : "启用"} ${server.name}`, `${on ? "Turn off" : "Turn on"} ${server.name} in ${AGENT[reader.tool]}`)}
+                        label={unfit ? t("Codex 不支持 SSE 类型的服务", "Codex has no support for SSE servers") : (on ? t.format("在 {1} 中停用 {0}", "Turn off {0} in {1}", server.name, AGENT[reader.tool]) : t.format("在 {1} 中启用 {0}", "Turn on {0} in {1}", server.name, AGENT[reader.tool]))}
                         checked={on}
                         disabled={!!busy || !!reader.error || unfit}
                         onChange={(enabled) => void act(`toggle:${server.name}`, () => rpc("toggle_mcp", { name: server.name, tool: reader.tool, enabled }))}
@@ -473,7 +473,7 @@ function McpTab({ host, count }: TabProps) {
                   );
                 })}
                 <div className="flex items-center justify-end gap-0.5">
-                  <IconButton label={t(`编辑 ${server.name}`, `Edit ${server.name}`)} disabled={!!busy} onClick={() => setOpen({ server })}>
+                  <IconButton label={t.format("编辑 {0}", "Edit {0}", server.name)} disabled={!!busy} onClick={() => setOpen({ server })}>
                     <Pencil aria-hidden="true" />
                   </IconButton>
                   <Confirm label={t("删除", "Delete")} sure={t("确认", "Sure?")} busy={busy === `delete:${server.name}`} disabled={!!busy} onConfirm={() => void act(`delete:${server.name}`, () => rpc("delete_mcp", { name: server.name }), t("已从资源库和所有工具中移除", "Removed from the library and every tool"))} />
@@ -578,7 +578,7 @@ function McpDialog({ server, busy, close, save }: { server?: Server; busy: boole
             {type === "sse" && <p className="text-xs leading-5 text-ash-500">{t("Codex CLI 不支持 SSE 类型的服务，这个服务无法在 Codex 中启用。", "Codex CLI has no support for SSE servers, so this one cannot be turned on there.")}</p>}
           </>
         )}
-        {server && server.tools.length > 0 && <p className="text-xs leading-5 text-ash-500">{t(`保存后，已启用它的工具（${server.tools.map((tool) => AGENT[tool] ?? tool).join("、")}）会一起更新。`, `The tools that have it turned on (${server.tools.map((tool) => AGENT[tool] ?? tool).join(", ")}) are updated with it.`)}</p>}
+        {server && server.tools.length > 0 && <p className="text-xs leading-5 text-ash-500">{t.format("保存后，已启用它的工具（{0}）会一起更新。", "The tools that have it turned on ({0}) are updated with it.", server.tools.map((tool) => AGENT[tool] ?? tool).join(t.locale.startsWith("zh") ? "、" : ", "))}</p>}
       </div>
     </Dialog>
   );
@@ -650,7 +650,7 @@ function SkillsTab({ host, count }: TabProps) {
                         </span>
                       ) : (
                         <Tick
-                          label={t(`${state === "linked" ? "从" : "放进"} ${AGENT[place(at)] ?? place(at)}${state === "linked" ? " 移除" : ""} ${skill.name}`, `${state === "linked" ? "Take" : "Put"} ${skill.name} ${state === "linked" ? "out of" : "into"} ${AGENT[place(at)] ?? place(at)}`)}
+                          label={state === "linked" ? t.format("从 {1} 移除 {0}", "Remove {0} from {1}", skill.name, AGENT[place(at)] ?? place(at)) : t.format("放进 {1} {0}", "Put {0} into {1}", skill.name, AGENT[place(at)] ?? place(at))}
                           checked={state === "linked"}
                           disabled={!!busy}
                           onChange={(enabled) => void act(`toggle:${skill.name}`, () => rpc("toggle_skill", { name: skill.name, place: place(at), enabled }))}
@@ -659,7 +659,7 @@ function SkillsTab({ host, count }: TabProps) {
                     </span>
                   ))}
                   <div className="flex items-center justify-end gap-0.5">
-                    <IconButton label={t(`编辑 ${skill.name}`, `Edit ${skill.name}`)} disabled={!!busy} onClick={() => setOpen({ skill })}>
+                    <IconButton label={t.format("编辑 {0}", "Edit {0}", skill.name)} disabled={!!busy} onClick={() => setOpen({ skill })}>
                       <Pencil aria-hidden="true" />
                     </IconButton>
                     <Confirm label={t("删除", "Delete")} sure={t("确认", "Sure?")} busy={busy === `delete:${skill.name}`} disabled={!!busy} onConfirm={() => void act(`delete:${skill.name}`, () => rpc("delete_skill", { name: skill.name }), t("技能已移出资源库和各个工具", "The skill was taken out of the library and the tools"))} />
@@ -760,7 +760,7 @@ function SkillDialog({ skill, busy, report, close, create, save }: { skill?: Ski
   return (
     <Dialog
       wide
-      title={skill ? t(`编辑技能 ${skill.name}`, `Edit the skill ${skill.name}`) : t("新建技能", "New skill")}
+      title={skill ? t.format("编辑技能 {0}", "Edit the skill {0}", skill.name) : t("新建技能", "New skill")}
       close={close}
       footer={
         <>

@@ -16,14 +16,14 @@ export type Host = {
   notify: (message: string) => void;
 };
 
-/** The heading of a page: a small label, the title with its last words in the brand face, and a lead. */
-export function PageHead({ eyebrow, title, accent, text, children }: { eyebrow: string; title: string; accent: string; text: string; children?: ReactNode }) {
+/** The heading of a page: a small label, the title, and a lead. */
+export function PageHead({ eyebrow, title, text, children }: { eyebrow: string; title: string; text: string; children?: ReactNode }) {
   return (
     <div className="mb-8 flex items-end justify-between gap-6">
       <div className="min-w-0">
         <p className="eyebrow">{eyebrow}</p>
         <h1 className="mt-3 text-balance font-display text-[34px] font-bold leading-[1.1] tracking-tight">
-          {title} <span className="font-pixel font-normal tracking-normal text-primary">{accent}</span>
+          {title}
         </h1>
         <p className="mt-3 max-w-xl text-[15px] leading-6 text-ash-600">{text}</p>
       </div>
@@ -203,11 +203,11 @@ export function stamp(time: number) {
 export function ago(time: number, t: T) {
   const minutes = Math.floor((Date.now() - time) / 60_000);
   if (minutes < 1) return t("刚刚", "just now");
-  if (minutes < 60) return t(`${minutes} 分钟前`, `${minutes} min ago`);
+  if (minutes < 60) return t.format("{0} 分钟前", "{0} min ago", minutes);
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return t(`${hours} 小时前`, `${hours} h ago`);
+  if (hours < 24) return t.format("{0} 小时前", "{0} h ago", hours);
   const days = Math.floor(hours / 24);
-  if (days < 30) return t(`${days} 天前`, days === 1 ? "yesterday" : `${days} days ago`);
+  if (days < 30) return days === 1 ? t("1 天前", "yesterday") : t.format("{0} 天前", "{0} days ago", days);
   return stamp(time).slice(0, 10);
 }
 
