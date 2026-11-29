@@ -36,6 +36,8 @@
 
 在 `main` 上更新并提交 `package.json`、`src-tauri/tauri.conf.json` 和 `src-tauri/Cargo.toml` 的版本，同时更新 `src-tauri/Cargo.lock` 中的 `dlazy-desktop` 版本。然后运行 `pnpm release`，脚本会校验版本并将 `main` 和当前版本的 `vX.Y.Z` 标签一起推送。
 
-标签会触发 GitHub Actions。macOS 产出支持 Apple Silicon 和 Intel 的通用 DMG，Windows x64 产出 NSIS EXE 和 MSI，Linux x64 产出 DEB 和 AppImage。三端通过后，安装包会附到 GitHub Release 草稿，实机验证后可以在 Releases 页面发布。也可以在 Actions 页面手动运行 Desktop installers，仅生成构建产物。
+发布机需要登录 GitHub CLI，账号须能触发 Asale 的 Actions 并上传 dlazy 的 Release。`pnpm release` 会等待两边构建完成，将 macOS 通用 DMG、Windows NSIS 和 MSI、Linux DEB 和 AppImage 一次收集到 dlazy 的发布草稿。实机验证后在 Releases 页面发布。
 
-当前流程未配置 macOS Developer ID 签名与公证或 Windows 代码签名。分发前请在目标平台测试安装和启动。
+macOS 安装包由 `asale-ai/asale` 的 `Sign dlazy macOS` 工作流从指定的 dlazy 标签和提交构建。Asale 使用已有的 Developer ID 和 Apple 公证凭据，对应用、DMG 分别签名、公证、装订票据并验证 Gatekeeper。Windows 和 Linux 继续在本仓库的 `Desktop installers` 工作流构建。
+
+标签推送后若中断，可运行 `bash scripts/finish-release.sh vX.Y.Z` 继续。已有成功的 Asale 运行可用 `bash scripts/finish-release.sh vX.Y.Z ASALE_RUN_ID` 取回指定产物。脚本只更新草稿。

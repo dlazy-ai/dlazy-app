@@ -21,12 +21,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: macOS universal
-            os: macos-15
-            target: universal-apple-darwin
-            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
-            bundles: dmg
-            asset-dirs: dmg
           - platform: Windows x64
             os: windows-2025
             target: x86_64-pc-windows-msvc
@@ -89,32 +83,3 @@ jobs:
           path: artifacts/
           if-no-files-found: error
           retention-days: 14
-
-  release:
-    name: Draft GitHub Release
-    if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: build
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v7
-        with:
-          pattern: dlazy-*
-          path: installers
-          merge-multiple: true
-      - name: Attach installers to the draft
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          tag="$GITHUB_REF_NAME"
-          if gh release view "$tag" --json isDraft --jq '.isDraft' > release-status; then
-            if [[ $(cat release-status) != true ]]; then
-              echo "::error::Release $tag is already published"
-              exit 1
-            fi
-            gh release upload "$tag" installers/* --clobber
-          else
-            gh release create "$tag" installers/* --verify-tag --draft --title "dlazy $tag" --generate-notes
-          fi

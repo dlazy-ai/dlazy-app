@@ -11,3 +11,4 @@ target/
 *.key
 *.p12
 *.pfx
+*.p8
