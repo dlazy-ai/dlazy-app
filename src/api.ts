@@ -25,6 +25,35 @@ export type Tool = {
 export type Activity = { requests: number; failed: number; cost: number; tokens: number; last_at: string | null; last_model: string | null; balance: number | null };
 export type Model = { id: string; name: string | null };
 
+/** A command-line tool found on this computer. `version` is empty when the program did not say. */
+export type Installed = { id: string; path: string; version: string };
+
+/** Tokens one model used in one conversation during one hour. `hour` counts hours since 1970. */
+export type Slice = { hour: number; model: string; input: number; output: number; cache_read: number; cache_write: number; requests: number };
+/** A conversation a coding tool keeps on this computer. Times are milliseconds since 1970. */
+export type Chat = { tool: string; id: string; title: string; project: string; created: number; updated: number; path: string; messages: number; size: number; model: string; usage: Slice[]; child: boolean };
+export type Transcript = { messages: { role: "user" | "assistant"; text: string; time: number; tools: string[] }[]; truncated: boolean };
+/** Where a search found its words inside a conversation. */
+export type Hit = { path: string; before: string; found: string; after: string };
+export type Trashed = { key: string; tool: string; id: string; title: string; project: string; original: string; deleted: number; size: number };
+
+export type Prompt = { id: string; name: string; content: string; updated: number };
+/** The instruction file of one tool. */
+export type Target = { tool: string; path: string; exists: boolean; content: string };
+export type Prompts = { prompts: Prompt[]; targets: Target[] };
+
+export type Spec = { type: string; command: string; args: string[]; env: Record<string, string>; url: string; headers: Record<string, string> };
+/** An MCP server and the tools it is switched on in. */
+export type Server = Spec & { name: string; stored: boolean; tools: string[] };
+export type Mcp = { servers: Server[]; tools: { tool: string; path: string; error: string | null }[] };
+
+/** `states` follows `Skills.places`: `linked` was put there by dlazy, `own` is the tool's own copy. */
+export type Skill = { name: string; description: string; stored: boolean; states: ("linked" | "own" | "none")[] };
+export type Skills = { skills: Skill[]; places: { id: string; path: string }[]; store: string };
+
+/** The tools the library and the conversation list know, by the id the app uses for them. */
+export const AGENT: Record<string, string> = { claude: "Claude Code", codex: "Codex CLI", gemini: "Gemini CLI", opencode: "OpenCode", agents: "~/.agents" };
+
 export const rpc = <T,>(command: string, args?: Record<string, unknown>) => invoke<T>(command, args);
 
 /** Only the user's own working keys can be written into a tool. */

@@ -41,7 +41,30 @@ pub fn show_main(app: &AppHandle) {
     }
 }
 
-pub fn setup(app: &App) -> tauri::Result<()> {
+/// The tray menu, kept so that it can follow the language of the pages.
+struct Labels {
+    open: MenuItem<tauri::Wry>,
+    quit: MenuItem<tauri::Wry>,
+}
+
+fn labels(english: bool) -> (&'static str, &'static str) {
+    if english {
+        ("Open dlazy", "Quit")
+    } else {
+        ("打开 dlazy", "退出")
+    }
+}
+
+pub fn set_language(app: &AppHandle, english: bool) {
+    let Some(menu) = app.try_state::<Labels>() else {
+        return;
+    };
+    let (open, quit) = labels(english);
+    let _ = menu.open.set_text(open);
+    let _ = menu.quit.set_text(quit);
+}
+
+pub fn setup(app: &App, english: bool) -> tauri::Result<()> {
     let panel = WebviewWindowBuilder::new(app, PANEL, WebviewUrl::App("index.html#panel".into()))
         .title("dlazy")
         .inner_size(WIDTH, HEIGHT)
@@ -60,8 +83,9 @@ pub fn setup(app: &App) -> tauri::Result<()> {
     let panel = panel.focusable(false);
     panel.build()?;
 
-    let open = MenuItem::with_id(app, "open", "打开 dlazy", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
+    let (open, quit) = labels(english);
+    let open = MenuItem::with_id(app, "open", open, true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", quit, true, None::<&str>)?;
     let mut tray = TrayIconBuilder::with_id("dlazy")
         // Linux reports neither clicks nor the pointer, so the menu offers both actions as well.
         .menu(&Menu::with_items(app, &[&open, &quit])?)
@@ -86,6 +110,7 @@ pub fn setup(app: &App) -> tauri::Result<()> {
         tray = tray.icon(icon.clone());
     }
     tray.build(app)?;
+    app.manage(Labels { open, quit });
     Ok(())
 }
 

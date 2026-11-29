@@ -97,6 +97,7 @@
     user-select: none;
   }
   input,
+  textarea,
   .selectable {
     cursor: text;
     -webkit-user-select: text;

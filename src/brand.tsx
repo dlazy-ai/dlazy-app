@@ -38,7 +38,7 @@ const ICONS: Record<string, string> = {
 };
 
 /** The tool's brand mark, or its initials when there is none. */
-export function ToolIcon({ tool, faded, small }: { tool: Tool; faded?: boolean; small?: boolean }) {
+export function ToolIcon({ tool, faded, small }: { tool: Pick<Tool, "id" | "name">; faded?: boolean; small?: boolean }) {
   const src = ICONS[tool.id];
   const words = tool.name.split(" ");
   const initials = words.length > 1 ? words.map((word) => word[0]).join("").slice(0, 3) : tool.name.slice(0, 2);

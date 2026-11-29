@@ -2,8 +2,12 @@
 
 mod adapters;
 mod files;
+mod library;
+mod sessions;
+mod settings;
 mod tools;
 mod tray;
+mod updater;
 
 use adapters::{Model, Plan};
 use anyhow::{bail, Context, Result};
@@ -11,6 +15,7 @@ use rand::RngCore;
 use reqwest::{Method, StatusCode, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use settings::Settings;
 use std::{
     path::{Path, PathBuf},
     sync::Mutex,
@@ -32,6 +37,7 @@ struct Desktop {
     dir: PathBuf,
     login: tokio::sync::Mutex<Option<Pending>>,
     session: Mutex<Option<String>>,
+    settings: Mutex<Settings>,
     operations: tokio::sync::Mutex<()>,
 }
 
@@ -68,6 +74,7 @@ impl Desktop {
                 .build()?,
             base: base.trim_end_matches('/').into(),
             home: dirs::home_dir().context("无法找到用户目录")?,
+            settings: Mutex::new(Settings::load(&dir)),
             dir,
             login: Default::default(),
             session: Mutex::new(saved),
@@ -144,6 +151,20 @@ fn journal(dir: &Path, tool: tools::Tool) -> PathBuf {
 
 fn message(error: anyhow::Error) -> String {
     format!("{error:#}")
+}
+
+/// A page event sent when the settings change, so that every window follows.
+const SETTINGS: &str = "dlazy:settings";
+
+/// Tells every open page that something happened. Pages listen on `window` for the event.
+fn notify<T: Serialize>(app: &AppHandle, event: &str, detail: &T) {
+    let Ok(detail) = serde_json::to_string(detail) else {
+        return;
+    };
+    let script = format!("window.dispatchEvent(new CustomEvent('{event}',{{detail:{detail}}}))");
+    for window in app.webview_windows().values() {
+        let _ = window.eval(script.as_str());
+    }
 }
 
 #[tauri::command]
@@ -559,6 +580,8 @@ fn open_page(state: State<'_, Desktop>, page: String) -> Reply<()> {
     let url = match page.as_str() {
         "manage" => format!("{}/manage/api-keys", state.base),
         "home" => state.base.clone(),
+        "download" => format!("{}/desktop", state.base),
+        "docs" => format!("{}/docs/desktop", state.base),
         _ => tools::find(&page).map_err(message)?.url.into(),
     };
     open::that_detached(url).map_err(|_| "无法打开系统浏览器".into())
@@ -572,6 +595,51 @@ async fn activity(state: State<'_, Desktop>) -> Reply<Value> {
         .await
 }
 
+#[derive(Serialize)]
+struct Preferences {
+    #[serde(flatten)]
+    settings: Settings,
+    version: &'static str,
+}
+
+#[tauri::command]
+fn get_settings(state: State<'_, Desktop>) -> Preferences {
+    Preferences {
+        settings: state.settings.lock().expect("settings lock").clone(),
+        version: env!("CARGO_PKG_VERSION"),
+    }
+}
+
+#[tauri::command]
+fn set_settings(app: AppHandle, state: State<'_, Desktop>, settings: Settings) -> Reply<()> {
+    if !settings.valid() {
+        return Err("无法识别的设置".into());
+    }
+    settings
+        .save(&state.dir)
+        .map_err(|_| "无法保存设置".to_string())?;
+    *state.settings.lock().expect("settings lock") = settings.clone();
+    notify(&app, SETTINGS, &settings);
+    Ok(())
+}
+
+/// The pages know which language "follow the system" comes down to, and the tray menu follows.
+#[tauri::command]
+fn tray_language(app: AppHandle, english: bool) {
+    tray::set_language(&app, english);
+}
+
+#[tauri::command]
+async fn check_update(state: State<'_, Desktop>) -> Reply<updater::Status> {
+    updater::check(&state).await
+}
+
+/// Only answers when the update could not be installed. Otherwise dlazy restarts.
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Reply<()> {
+    updater::install(&app).await
+}
+
 #[tauri::command]
 fn show_main(app: AppHandle) {
     tray::show_main(&app);
@@ -582,6 +650,253 @@ fn quit(app: AppHandle) {
     app.exit(0);
 }
 
+/// Runs work that reads or writes many files off the thread the window talks to.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Reply<T> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|_| "操作未能完成，请重试".to_string())?
+        .map_err(message)
+}
+
+/// The same, for work that changes the settings of a tool: one such change at a time.
+async fn editing<T: Send + 'static>(
+    state: &Desktop,
+    work: impl FnOnce(&Path, &Path) -> Result<T> + Send + 'static,
+) -> Reply<T> {
+    let _op = state.operations.lock().await;
+    let (home, dir) = (state.home.clone(), state.dir.clone());
+    blocking(move || {
+        let _file_lock = lock_config(&dir)?;
+        work(&home, &dir)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn tool_versions(state: State<'_, Desktop>, refresh: bool) -> Reply<Vec<tools::Installed>> {
+    let home = state.home.clone();
+    blocking(move || Ok(tools::versions(&home, refresh))).await
+}
+
+#[tauri::command]
+async fn scan_sessions(state: State<'_, Desktop>) -> Reply<Vec<sessions::Session>> {
+    let (home, dir) = (state.home.clone(), state.dir.clone());
+    blocking(move || sessions::scan(&home, &dir)).await
+}
+
+#[tauri::command]
+async fn session_messages(
+    state: State<'_, Desktop>,
+    tool: String,
+    path: String,
+) -> Reply<sessions::Transcript> {
+    let dir = state.dir.clone();
+    blocking(move || sessions::messages(&dir, &tool, &path)).await
+}
+
+/// Nothing is answered when a newer search has taken over.
+#[tauri::command]
+async fn search_sessions(
+    state: State<'_, Desktop>,
+    query: String,
+) -> Reply<Option<Vec<sessions::Hit>>> {
+    let (home, dir) = (state.home.clone(), state.dir.clone());
+    blocking(move || sessions::search(&home, &dir, &query)).await
+}
+
+fn downloads(home: &Path) -> PathBuf {
+    dirs::download_dir().unwrap_or_else(|| home.join("Downloads"))
+}
+
+/// Writes the session as Markdown into the downloads folder and answers where it is.
+#[tauri::command]
+async fn export_session(
+    state: State<'_, Desktop>,
+    tool: String,
+    path: String,
+    english: bool,
+) -> Reply<String> {
+    let (home, dir) = (state.home.clone(), state.dir.clone());
+    blocking(move || {
+        let file = sessions::export(&dir, &downloads(&home), &tool, &path, english)?;
+        Ok(file.display().to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+fn open_downloads(state: State<'_, Desktop>) -> Reply<()> {
+    open::that_detached(downloads(&state.home)).map_err(|_| "无法打开下载文件夹".into())
+}
+
+#[tauri::command]
+async fn resume_session(state: State<'_, Desktop>, tool: String, path: String) -> Reply<()> {
+    let (home, dir) = (state.home.clone(), state.dir.clone());
+    blocking(move || {
+        let (id, project) = sessions::resumable(&dir, &tool, &path)?;
+        tools::resume(tools::find(&tool)?, &id, &project, &home, &dir)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn trash_session(state: State<'_, Desktop>, tool: String, path: String) -> Reply<()> {
+    let dir = state.dir.clone();
+    blocking(move || sessions::trash(&dir, &tool, &path)).await
+}
+
+#[tauri::command]
+async fn list_trash(state: State<'_, Desktop>) -> Reply<Vec<sessions::Trashed>> {
+    let dir = state.dir.clone();
+    blocking(move || Ok(sessions::trashed(&dir))).await
+}
+
+#[tauri::command]
+async fn restore_trash(state: State<'_, Desktop>, key: String) -> Reply<()> {
+    let (home, dir) = (state.home.clone(), state.dir.clone());
+    blocking(move || sessions::restore(&home, &dir, &key)).await
+}
+
+/// Erases one session in the bin for good, or with no key all of them.
+#[tauri::command]
+async fn purge_trash(state: State<'_, Desktop>, key: Option<String>) -> Reply<()> {
+    let dir = state.dir.clone();
+    blocking(move || sessions::purge(&dir, key.as_deref())).await
+}
+
+#[tauri::command]
+async fn library_prompts(state: State<'_, Desktop>) -> Reply<library::Prompts> {
+    let (home, dir) = (state.home.clone(), state.dir.clone());
+    blocking(move || library::prompts(&home, &dir)).await
+}
+
+#[tauri::command]
+async fn save_prompt(
+    state: State<'_, Desktop>,
+    id: Option<String>,
+    name: String,
+    content: String,
+) -> Reply<library::Prompt> {
+    editing(&state, move |_, dir| {
+        library::save_prompt(dir, id.as_deref(), &name, &content)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn delete_prompt(state: State<'_, Desktop>, id: String) -> Reply<()> {
+    editing(&state, move |_, dir| library::delete_prompt(dir, &id)).await
+}
+
+#[tauri::command]
+async fn write_instruction(state: State<'_, Desktop>, tool: String, content: String) -> Reply<()> {
+    editing(&state, move |home, dir| {
+        library::write_instruction(home, dir, &tool, &content)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn library_mcp(state: State<'_, Desktop>) -> Reply<library::Mcp> {
+    let (home, dir) = (state.home.clone(), state.dir.clone());
+    blocking(move || library::mcp(&home, &dir)).await
+}
+
+#[tauri::command]
+async fn save_mcp(
+    state: State<'_, Desktop>,
+    name: String,
+    spec: library::Spec,
+    previous: Option<String>,
+) -> Reply<()> {
+    editing(&state, move |home, dir| {
+        library::save_mcp(home, dir, &name, &spec, previous.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn delete_mcp(state: State<'_, Desktop>, name: String) -> Reply<()> {
+    editing(&state, move |home, dir| library::delete_mcp(home, dir, &name)).await
+}
+
+#[tauri::command]
+async fn toggle_mcp(
+    state: State<'_, Desktop>,
+    name: String,
+    tool: String,
+    enabled: bool,
+) -> Reply<()> {
+    editing(&state, move |home, dir| {
+        library::toggle_mcp(home, dir, &name, &tool, enabled)
+    })
+    .await
+}
+
+/// Keeps every MCP server the tools know in the library. Answers how many were new.
+#[tauri::command]
+async fn import_mcp(state: State<'_, Desktop>) -> Reply<usize> {
+    editing(&state, move |home, dir| library::import_mcp(home, dir)).await
+}
+
+#[tauri::command]
+async fn library_skills(state: State<'_, Desktop>) -> Reply<library::Skills> {
+    let (home, dir) = (state.home.clone(), state.dir.clone());
+    blocking(move || library::skills(&home, &dir)).await
+}
+
+#[tauri::command]
+async fn skill_text(state: State<'_, Desktop>, name: String) -> Reply<String> {
+    let (home, dir) = (state.home.clone(), state.dir.clone());
+    blocking(move || library::skill_text(&home, &dir, &name)).await
+}
+
+#[tauri::command]
+async fn toggle_skill(
+    state: State<'_, Desktop>,
+    name: String,
+    place: String,
+    enabled: bool,
+) -> Reply<()> {
+    editing(&state, move |home, dir| {
+        library::toggle_skill(home, dir, &name, &place, enabled)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn import_skill(state: State<'_, Desktop>, name: String, place: String) -> Reply<()> {
+    editing(&state, move |home, dir| {
+        library::import_skill(home, dir, &name, &place)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn create_skill(
+    state: State<'_, Desktop>,
+    name: String,
+    description: String,
+    body: String,
+) -> Reply<()> {
+    editing(&state, move |_, dir| {
+        library::create_skill(dir, &name, &description, &body)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn save_skill(state: State<'_, Desktop>, name: String, content: String) -> Reply<()> {
+    editing(&state, move |_, dir| library::save_skill(dir, &name, &content)).await
+}
+
+#[tauri::command]
+async fn delete_skill(state: State<'_, Desktop>, name: String) -> Reply<()> {
+    editing(&state, move |home, dir| library::delete_skill(home, dir, &name)).await
+}
+
 fn main() {
     tauri::Builder::default()
         // Starting dlazy again brings back the window of the copy that is already running.
@@ -589,8 +904,16 @@ fn main() {
             tray::show_main(app)
         }))
         .setup(|app| {
-            app.manage(Desktop::new(app.path().app_local_data_dir()?)?);
-            tray::setup(app)?;
+            let desktop = Desktop::new(app.path().app_local_data_dir()?)?;
+            updater::settle(&desktop.dir);
+            let english = desktop.settings.lock().expect("settings lock").language == "en";
+            app.manage(desktop);
+            tray::setup(app, english)?;
+            // After an unattended update the new copy stays in the tray, where the old one was.
+            if !std::env::args().any(|arg| arg == updater::BACKGROUND) {
+                tray::show_main(app.handle());
+            }
+            updater::watch(app.handle().clone());
             Ok(())
         })
         // Closing a window keeps dlazy in the tray. Quitting is in the tray menu and panel.
@@ -615,8 +938,40 @@ fn main() {
             launch_tool,
             open_page,
             activity,
+            get_settings,
+            set_settings,
+            tray_language,
+            check_update,
+            install_update,
             show_main,
-            quit
+            quit,
+            tool_versions,
+            scan_sessions,
+            session_messages,
+            search_sessions,
+            export_session,
+            open_downloads,
+            resume_session,
+            trash_session,
+            list_trash,
+            restore_trash,
+            purge_trash,
+            library_prompts,
+            save_prompt,
+            delete_prompt,
+            write_instruction,
+            library_mcp,
+            save_mcp,
+            delete_mcp,
+            toggle_mcp,
+            import_mcp,
+            library_skills,
+            skill_text,
+            toggle_skill,
+            import_skill,
+            create_skill,
+            save_skill,
+            delete_skill
         ])
         .build(tauri::generate_context!())
         .expect("无法启动 dlazy")

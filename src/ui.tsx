@@ -1,5 +1,6 @@
 import { Check, ChevronDown, CircleCheck, LoaderCircle, Search, TriangleAlert, X } from "lucide-react";
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
+import { useT } from "./i18n";
 
 export const cx = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(" ");
 
@@ -55,8 +56,24 @@ export function Chip({ tone = "plain", title, children }: { tone?: keyof typeof 
   return <span title={title} className={cx("inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium [&_svg]:size-3", TONE[tone])}>{children}</span>;
 }
 
+export function Switch({ label, checked, disabled, onChange }: { label: string; checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-label={label}
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={cx("relative h-6 w-10 shrink-0 rounded-full transition-colors duration-150 disabled:opacity-50", FOCUS, checked ? "bg-primary" : "bg-ash-400")}
+    >
+      <span className={cx("absolute left-0.5 top-0.5 size-5 rounded-full bg-white shadow-sm transition-transform duration-150", checked && "translate-x-4")} />
+    </button>
+  );
+}
+
 /** The pill switch of the public site. */
-export function Segmented<T extends string>({ label, value, options, onChange, small }: { label: string; value: T; options: { value: T; label: string; count?: number }[]; onChange: (value: T) => void; small?: boolean }) {
+export function Segmented<T extends string>({ label, value, options, onChange, small }: { label: string; value: T; options: { value: T; label: string; count?: number; dot?: boolean }[]; onChange: (value: T) => void; small?: boolean }) {
   return (
     <div role="group" aria-label={label} className="inline-flex items-center rounded-full bg-ash-400/70 p-1 ring-1 ring-black/[0.05]">
       {options.map((option) => (
@@ -74,6 +91,7 @@ export function Segmented<T extends string>({ label, value, options, onChange, s
         >
           {option.label}
           {option.count !== undefined && <span className="font-mono text-[11px] font-medium tabular-nums text-ash-500">{option.count}</span>}
+          {option.dot && <span className="size-1.5 rounded-full bg-primary" />}
         </button>
       ))}
     </div>
@@ -112,7 +130,8 @@ type SelectProps = {
   end?: boolean;
 };
 
-export function Select({ label, value, options, onChange, placeholder = "请选择", search, disabled, small, up, end }: SelectProps) {
+export function Select({ label, value, options, onChange, placeholder, search, disabled, small, up, end }: SelectProps) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
@@ -176,7 +195,7 @@ export function Select({ label, value, options, onChange, placeholder = "请选�
           small ? "h-8 px-2.5 text-[13px]" : "h-10 px-3 text-sm",
         )}
       >
-        <span className={cx("min-w-0 flex-1 truncate", !current && "text-ash-500")}>{current?.label ?? placeholder}</span>
+        <span className={cx("min-w-0 flex-1 truncate", !current && "text-ash-500")}>{current?.label ?? placeholder ?? t("请选择", "Choose")}</span>
         {current?.hint && !small && <span className="shrink-0 font-mono text-[11px] text-ash-500">{current.hint}</span>}
         <ChevronDown className={cx("size-4 shrink-0 text-ash-500 transition-transform", open && "rotate-180")} aria-hidden="true" />
       </button>
@@ -188,8 +207,8 @@ export function Select({ label, value, options, onChange, placeholder = "请选�
               <input
                 autoFocus
                 name="filter"
-                aria-label={`搜索${label}`}
-                placeholder="搜索"
+                aria-label={t(`搜索${label}`, `Search ${label}`)}
+                placeholder={t("搜索", "Search")}
                 value={query}
                 onChange={(event) => {
                   setQuery(event.target.value);
@@ -218,7 +237,7 @@ export function Select({ label, value, options, onChange, placeholder = "请选�
                 {option.value === value && <Check className="size-4 shrink-0 text-primary" aria-hidden="true" />}
               </li>
             ))}
-            {!shown.length && <li className="px-2.5 py-2 text-sm text-ash-500">没有匹配的选项</li>}
+            {!shown.length && <li className="px-2.5 py-2 text-sm text-ash-500">{t("没有匹配的选项", "Nothing matches")}</li>}
           </ul>
         </div>
       )}
@@ -226,7 +245,8 @@ export function Select({ label, value, options, onChange, placeholder = "请选�
   );
 }
 
-export function Menu({ label, trigger, heading, items }: { label: string; trigger: ReactNode; heading?: ReactNode; items: { label: string; icon: ReactNode; onSelect: () => void }[] }) {
+/** `side` is the menu at the foot of a side bar: as wide as the bar, opening upwards. */
+export function Menu({ label, trigger, heading, items, side }: { label: string; trigger: ReactNode; heading?: ReactNode; items: { label: string; icon: ReactNode; onSelect: () => void }[]; side?: boolean }) {
   const [open, setOpen] = useState(false);
   const root = useDismiss(open, () => setOpen(false));
   return (
@@ -244,13 +264,13 @@ export function Menu({ label, trigger, heading, items }: { label: string; trigge
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className={cx("flex h-8 items-center gap-1.5 rounded-full pl-0.5 pr-2 text-[13px] font-medium text-ash-700 transition-colors hover:bg-black/[0.05]", FOCUS)}
+        className={cx("flex items-center text-[13px] font-medium text-ash-700 transition-colors hover:bg-black/[0.05]", side ? "h-10 w-full gap-2.5 rounded-lg px-1.5" : "h-8 gap-1.5 rounded-full pl-0.5 pr-2", FOCUS)}
       >
         {trigger}
-        <ChevronDown className="size-3.5 text-ash-500" aria-hidden="true" />
+        <ChevronDown className={cx("size-3.5 shrink-0 text-ash-500", side && "ml-auto rotate-180")} aria-hidden="true" />
       </button>
       {open && (
-        <div role="menu" aria-label={label} className={cx(POPUP, "right-0 top-full mt-1.5 w-52")}>
+        <div role="menu" aria-label={label} className={cx(POPUP, side ? "inset-x-0 bottom-full mb-1.5" : "right-0 top-full mt-1.5 w-52")}>
           {heading && <div className="mb-1 border-b border-line-light px-2.5 pb-2 pt-1.5">{heading}</div>}
           {items.map((item) => (
             <button
@@ -273,7 +293,8 @@ export function Menu({ label, trigger, heading, items }: { label: string; trigge
   );
 }
 
-export function Dialog({ title, lead, close, children, footer }: { title: string; lead?: ReactNode; close: () => void; children: ReactNode; footer?: ReactNode }) {
+export function Dialog({ title, lead, close, children, footer, wide }: { title: string; lead?: ReactNode; close: () => void; children: ReactNode; footer?: ReactNode; /** Room for a long text or a table. */ wide?: boolean }) {
+  const t = useT();
   const panel = useRef<HTMLElement>(null);
   const latest = useRef(close);
   latest.current = close;
@@ -294,7 +315,7 @@ export function Dialog({ title, lead, close, children, footer }: { title: string
   /** Keeps the Tab key inside the dialog. */
   function trap(event: KeyboardEvent<HTMLElement>) {
     if (event.key !== "Tab") return;
-    const items = panel.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled)");
+    const items = panel.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), textarea:not(:disabled)");
     const first = items?.[0];
     const last = items?.[items.length - 1];
     if (!first || !last) return;
@@ -315,11 +336,11 @@ export function Dialog({ title, lead, close, children, footer }: { title: string
         if (event.target === event.currentTarget) close();
       }}
     >
-      <section ref={panel} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} onKeyDown={trap} className="my-auto w-full max-w-md animate-pop rounded-2xl border border-line-light bg-white shadow-2xl shadow-black/15 outline-none">
+      <section ref={panel} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} onKeyDown={trap} className={cx("my-auto w-full animate-pop rounded-2xl border border-line-light bg-white shadow-2xl shadow-black/15 outline-none", wide ? "max-w-2xl" : "max-w-md")}>
         <header className="flex items-center gap-3 px-6 pt-5">
           {lead}
           <h2 className="min-w-0 flex-1 truncate font-display text-lg font-semibold tracking-tight">{title}</h2>
-          <IconButton label="关闭" onClick={close} className="-mr-2">
+          <IconButton label={t("关闭", "Close")} onClick={close} className="-mr-2">
             <X aria-hidden="true" />
           </IconButton>
         </header>
@@ -333,12 +354,13 @@ export function Dialog({ title, lead, close, children, footer }: { title: string
 export type Notice = { message: string; error: boolean };
 
 export function Toast({ notice, close }: { notice: Notice; close: () => void }) {
+  const t = useT();
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-6 z-50 flex justify-center px-6">
       <div role={notice.error ? "alert" : "status"} className="pointer-events-auto flex max-w-lg animate-fade-up items-start gap-2.5 rounded-xl bg-ash-900 py-2.5 pl-3.5 pr-2 text-sm text-white shadow-xl shadow-black/20">
         {notice.error ? <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" /> : <CircleCheck className="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />}
         <span className="selectable min-w-0 flex-1 leading-5">{notice.message}</span>
-        <button type="button" aria-label="关闭提示" onClick={close} className={cx("flex size-5 shrink-0 items-center justify-center rounded text-white/60 hover:text-white", FOCUS)}>
+        <button type="button" aria-label={t("关闭提示", "Dismiss")} onClick={close} className={cx("flex size-5 shrink-0 items-center justify-center rounded text-white/60 hover:text-white", FOCUS)}>
           <X className="size-3.5" aria-hidden="true" />
         </button>
       </div>

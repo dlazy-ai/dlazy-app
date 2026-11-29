@@ -554,6 +554,230 @@ fn agy_environment(path: &Path) -> Result<LaunchEnvironment> {
     Ok((vars, model))
 }
 
+/// Runs a script in a new terminal window.
+#[cfg(unix)]
+fn open_script(script: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(script, fs::Permissions::from_mode(0o700))?;
+    #[cfg(target_os = "macos")]
+    {
+        // `.command` files open in the terminal the user has chosen for them.
+        Command::new("/usr/bin/open").arg(script).spawn()?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        for (term, flag) in [
+            ("x-terminal-emulator", "-e"),
+            ("gnome-terminal", "--"),
+            ("ptyxis", "--"),
+            ("kgx", "-e"),
+            ("konsole", "-e"),
+            ("xfce4-terminal", "-x"),
+            ("alacritty", "-e"),
+            ("kitty", "-e"),
+            ("xterm", "-e"),
+        ] {
+            if Command::new(term).arg(flag).arg(script).spawn().is_ok() {
+                return Ok(());
+            }
+        }
+        anyhow::bail!("未找到可用的终端应用");
+    }
+}
+
+/// The arguments that make a tool continue one of its earlier sessions.
+pub fn resume_args(tool: &str, session: &str) -> Option<Vec<String>> {
+    match tool {
+        "claude" | "gemini" => Some(vec!["--resume".into(), session.into()]),
+        "codex" => Some(vec!["resume".into(), session.into()]),
+        _ => None,
+    }
+}
+
+/// Opens a terminal in the session's folder and continues the session there.
+pub fn resume(tool: Tool, session: &str, project: &str, home: &Path, app_dir: &Path) -> Result<()> {
+    let args = resume_args(tool.id, session).context("这个会话无法在终端继续")?;
+    let paths = search_path(home);
+    let Some(Program::Cli(program)) = locate(tool, home, &paths) else {
+        anyhow::bail!("没有找到工具，请安装后重新检测");
+    };
+    let folder = Some(Path::new(project))
+        .filter(|folder| folder.is_absolute() && folder.is_dir())
+        .unwrap_or(home);
+    let path_env = env::join_paths(
+        program
+            .parent()
+            .into_iter()
+            .map(Path::to_path_buf)
+            .chain(paths),
+    )?;
+    #[cfg(unix)]
+    {
+        let body = format!(
+            "#!/bin/sh\nexport PATH={}\ncd {}\nexec {} {}\n",
+            shell_quote(&path_env.to_string_lossy()),
+            shell_quote(&folder.to_string_lossy()),
+            shell_quote(&program.to_string_lossy()),
+            args.iter()
+                .map(|arg| shell_quote(arg))
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+        let script = app_dir.join(format!("resume-{}.command", tool.id));
+        crate::files::write(&script, Some(&body))?;
+        open_script(&script)?;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        Command::new(program)
+            .args(args)
+            .current_dir(folder)
+            .env("PATH", path_env)
+            .creation_flags(0x10)
+            .spawn()
+            .context("无法打开终端")?;
+    }
+    Ok(())
+}
+
+#[derive(Clone, Serialize)]
+pub struct Installed {
+    pub id: &'static str,
+    /// Where the program was found.
+    pub path: String,
+    /// Empty when the program did not say.
+    pub version: String,
+}
+
+/// The first word that looks like a version number, such as `2.1.4` in `2.1.4 (Claude Code)`.
+fn version_in(output: &str) -> Option<String> {
+    output
+        .split(|c: char| c.is_whitespace() || matches!(c, ',' | '(' | ')' | '/'))
+        .map(|word| word.trim_start_matches('v'))
+        .find(|word| {
+            word.starts_with(|c: char| c.is_ascii_digit())
+                && word.contains('.')
+                && word.len() <= 40
+                && word
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+' | '_'))
+        })
+        .map(str::to_owned)
+}
+
+/// Runs a short command and returns what it printed, or nothing when it takes too long.
+fn answer(command: &mut Command) -> Option<String> {
+    use std::{
+        io::Read,
+        process::Stdio,
+        time::{Duration, Instant},
+    };
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Do not flash a console window.
+        command.creation_flags(0x0800_0000);
+    }
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut pipe = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let _ = pipe.by_ref().take(4096).read_to_end(&mut out);
+        out
+    });
+    let deadline = Instant::now() + Duration::from_secs(6);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(40)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break;
+            }
+        }
+    }
+    reader
+        .join()
+        .ok()
+        .map(|out| String::from_utf8_lossy(&out).into_owned())
+}
+
+fn version_of(program: &Program, home: &Path, path_env: &std::ffi::OsStr) -> String {
+    match program {
+        Program::Cli(path) => answer(
+            Command::new(path)
+                .arg("--version")
+                .current_dir(home)
+                .env("PATH", path_env)
+                .env("NO_COLOR", "1")
+                .env("CI", "1"),
+        )
+        .as_deref()
+        .and_then(version_in),
+        Program::App(app) => {
+            if cfg!(target_os = "macos") {
+                answer(
+                    Command::new("/usr/bin/defaults")
+                        .arg("read")
+                        .arg(app.join("Contents/Info"))
+                        .arg("CFBundleShortVersionString"),
+                )
+                .as_deref()
+                .and_then(version_in)
+            } else {
+                None
+            }
+        }
+    }
+    .unwrap_or_default()
+}
+
+static VERSIONS: std::sync::Mutex<Option<Vec<Installed>>> = std::sync::Mutex::new(None);
+
+/// Where each installed tool is and which version it reports. Asking every program takes a
+/// moment, so the answer is kept until `refresh` asks again.
+pub fn versions(home: &Path, refresh: bool) -> Vec<Installed> {
+    if !refresh {
+        if let Some(known) = VERSIONS.lock().ok().and_then(|known| known.clone()) {
+            return known;
+        }
+    }
+    let paths = search_path(home);
+    let path_env = env::join_paths(&paths).unwrap_or_default();
+    let found: Vec<(Tool, Program)> = TOOLS
+        .iter()
+        .filter_map(|tool| locate(*tool, home, &paths).map(|program| (*tool, program)))
+        .collect();
+    let list: Vec<Installed> = std::thread::scope(|scope| {
+        let asked: Vec<_> = found
+            .iter()
+            .map(|(tool, program)| {
+                let path_env = &path_env;
+                scope.spawn(move || Installed {
+                    id: tool.id,
+                    path: match program {
+                        Program::App(path) | Program::Cli(path) => path.to_string_lossy().into_owned(),
+                    },
+                    version: version_of(program, home, path_env),
+                })
+            })
+            .collect();
+        asked.into_iter().filter_map(|job| job.join().ok()).collect()
+    });
+    if let Ok(mut known) = VERSIONS.lock() {
+        *known = Some(list.clone());
+    }
+    list
+}
+
 pub fn launch(tool: Tool, home: &Path, app_dir: &Path, agy_config: Option<&Path>) -> Result<()> {
     let paths = search_path(home);
     let program = match locate(tool, home, &paths).context("没有找到工具，请安装后重新检测")?
@@ -617,32 +841,7 @@ fi
         ));
         let script = app_dir.join(format!("launch-{}.command", tool.id));
         crate::files::write(&script, Some(&body))?;
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o700))?;
-        #[cfg(target_os = "macos")]
-        {
-            // `.command` files open in the terminal the user has chosen for them.
-            Command::new("/usr/bin/open").arg(&script).spawn()?;
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            for (term, flag) in [
-                ("x-terminal-emulator", "-e"),
-                ("gnome-terminal", "--"),
-                ("ptyxis", "--"),
-                ("kgx", "-e"),
-                ("konsole", "-e"),
-                ("xfce4-terminal", "-x"),
-                ("alacritty", "-e"),
-                ("kitty", "-e"),
-                ("xterm", "-e"),
-            ] {
-                if Command::new(term).arg(flag).arg(&script).spawn().is_ok() {
-                    return Ok(());
-                }
-            }
-            anyhow::bail!("未找到可用的终端应用");
-        }
+        open_script(&script)?;
     }
     #[cfg(windows)]
     {
@@ -685,6 +884,22 @@ mod tests {
             ["v22.3.0/bin", "v18.20.4/bin", "v9.11.2/bin"].map(PathBuf::from)
         );
         Ok(())
+    }
+
+    #[test]
+    fn a_version_is_picked_out_of_what_a_program_prints() {
+        for (printed, version) in [
+            ("2.1.4 (Claude Code)", "2.1.4"),
+            ("codex-cli 0.63.0\n", "0.63.0"),
+            ("v1.2.3-beta.1", "1.2.3-beta.1"),
+            ("opencode/1.0.80 darwin-arm64", "1.0.80"),
+            ("OpenClaw 2026.11.3, build 9", "2026.11.3"),
+        ] {
+            assert_eq!(version_in(printed).as_deref(), Some(version), "{printed}");
+        }
+        assert_eq!(version_in("command not found"), None);
+        assert_eq!(resume_args("codex", "abc"), Some(vec!["resume".into(), "abc".into()]));
+        assert_eq!(resume_args("opencode", "abc"), None);
     }
 
     #[test]

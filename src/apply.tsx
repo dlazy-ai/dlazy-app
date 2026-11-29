@@ -2,6 +2,7 @@ import { ArrowUpRight, Info, RefreshCw } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { rpc, signedOut, usable, type Key, type Model, type Session, type Tool } from "./api";
 import { ToolIcon } from "./brand";
+import { useT } from "./i18n";
 import { Button, Dialog, Select, cx } from "./ui";
 
 type Props = {
@@ -57,6 +58,7 @@ function Choice({ checked, title, text, onSelect }: { checked: boolean; title: s
 
 /** Chooses the team, the API key and the model, then writes them into the tool. */
 export function ApplyDialog({ tool, peer, session, orgId, keys, loading, switchTeam, signIn, manage, close, done, failed }: Props) {
+  const t = useT();
   const before = tool.applied;
   const choices = keys.filter(usable);
   const [keyId, setKeyId] = useState("");
@@ -83,7 +85,7 @@ export function ApplyDialog({ tool, peer, session, orgId, keys, loading, switchT
         if (cancelled) return;
         setModels([]);
         if (signedOut(String(reason))) failed(String(reason));
-        else setError(String(reason));
+        else setError(t.say(String(reason)));
       });
     return () => {
       cancelled = true;
@@ -101,11 +103,11 @@ export function ApplyDialog({ tool, peer, session, orgId, keys, loading, switchT
       setWorking(false);
       // Replacing a key restores the old configuration first, so the list is read again.
       failed(String(reason));
-      if (!signedOut(String(reason))) setError(String(reason));
+      if (!signedOut(String(reason))) setError(t.say(String(reason)));
     }
   }
 
-  const title = `${before ? "更换" : "接入"} ${tool.name}`;
+  const title = before ? t(`更换 ${tool.name}`, `Change ${tool.name}`) : t(`接入 ${tool.name}`, `Connect ${tool.name}`);
   const lead = <ToolIcon tool={tool} />;
   const dismiss = () => {
     if (!working) close();
@@ -114,7 +116,7 @@ export function ApplyDialog({ tool, peer, session, orgId, keys, loading, switchT
   if (!session) {
     return (
       <Dialog title={title} lead={lead} close={dismiss}>
-        <p className="text-sm leading-6 text-ash-600">接入前需要先登录 dlazy 账号。登录在浏览器里完成，授权后回到这里继续。</p>
+        <p className="text-sm leading-6 text-ash-600">{t("接入前需要先登录 dlazy 账号。登录在浏览器里完成，授权后回到这里继续。", "Sign in to your dlazy account first. Sign-in happens in the browser; come back here once you have approved it.")}</p>
         <Button
           variant="primary"
           size="md"
@@ -125,17 +127,17 @@ export function ApplyDialog({ tool, peer, session, orgId, keys, loading, switchT
             signIn();
           }}
         >
-          在浏览器登录
+          {t("在浏览器登录", "Sign in with browser")}
         </Button>
       </Dialog>
     );
   }
 
   const notes = [
-    tool.select_in_tool && "接入后，请在工具自己的模型菜单里选择 dlazy 提供的模型。",
-    tool.id === "agy" && "接入后，请用这里的「启动」按钮打开 Antigravity CLI。",
-    peer && `${tool.name} 和 ${peer.name} 共用同一份配置，接入后两者同时生效。`,
-    "重新启动工具后生效，随时可以一键恢复原样。",
+    tool.select_in_tool && t("接入后，请在工具自己的模型菜单里选择 dlazy 提供的模型。", "Afterwards, pick a dlazy model from the tool's own model menu."),
+    tool.id === "agy" && t("接入后，请用这里的「启动」按钮打开 Antigravity CLI。", "Afterwards, open Antigravity CLI with the Launch button here."),
+    peer && t(`${tool.name} 和 ${peer.name} 共用同一份配置，接入后两者同时生效。`, `${tool.name} and ${peer.name} read the same configuration, so both are connected at once.`),
+    t("重新启动工具后生效，随时可以一键恢复原样。", "Takes effect after you restart the tool. One click restores it at any time."),
   ].filter((note): note is string => !!note);
 
   return (
@@ -146,10 +148,10 @@ export function ApplyDialog({ tool, peer, session, orgId, keys, loading, switchT
       footer={
         <>
           <Button size="md" variant="ghost" disabled={working} onClick={close}>
-            取消
+            {t("取消", "Cancel")}
           </Button>
           <Button size="md" variant="primary" loading={working} disabled={!key || loading || (forced && !model)} onClick={() => void submit()}>
-            {working ? "正在写入…" : before ? "确认更换" : "确认接入"}
+            {working ? t("正在写入…", "Writing…") : before ? t("确认更换", "Change") : t("确认接入", "Connect")}
           </Button>
         </>
       }
@@ -157,11 +159,12 @@ export function ApplyDialog({ tool, peer, session, orgId, keys, loading, switchT
       <div className="space-y-4">
         {before && (
           <p className="rounded-lg bg-ash-200 px-3 py-2 text-[13px] text-ash-600">
-            当前使用：{before.team_name} · {before.key_name}
+            {t("当前使用：", "In use: ")}
+            {t.displayName(before.team_name)} · {before.key_name}
           </p>
         )}
-        <Field label="团队">
-          <Select label="团队" value={orgId} placeholder="选择团队" disabled={working || loading} options={session.orgs.map((org) => ({ value: org.id, label: org.name }))} onChange={switchTeam} />
+        <Field label={t("团队", "Team")}>
+          <Select label={t("团队", "Team")} value={orgId} placeholder={t("选择团队", "Choose a team")} disabled={working || loading} options={session.orgs.map((org) => ({ value: org.id, label: org.name }))} onChange={switchTeam} />
         </Field>
         <Field label="API Key">
           {choices.length ? (
@@ -174,14 +177,14 @@ export function ApplyDialog({ tool, peer, session, orgId, keys, loading, switchT
             />
           ) : (
             <div className="flex items-center gap-2 rounded-lg border border-dashed border-line-strong px-3 py-2.5">
-              <p className="min-w-0 flex-1 text-[13px] leading-5 text-ash-600">{loading ? "正在读取 API Key…" : orgId ? "这个团队里还没有你创建的可用 API Key。" : "请先选择团队。"}</p>
+              <p className="min-w-0 flex-1 text-[13px] leading-5 text-ash-600">{loading ? t("正在读取 API Key…", "Reading API keys…") : orgId ? t("这个团队里还没有你创建的可用 API Key。", "You have no usable API key of your own in this team yet.") : t("请先选择团队。", "Choose a team first.")}</p>
               {!loading && orgId && (
                 <>
                   <Button variant="ghost" icon={<RefreshCw aria-hidden="true" />} onClick={() => switchTeam(orgId)}>
-                    刷新
+                    {t("刷新", "Refresh")}
                   </Button>
                   <Button icon={<ArrowUpRight aria-hidden="true" />} onClick={manage}>
-                    去网页创建
+                    {t("去网页创建", "Create on the web")}
                   </Button>
                 </>
               )}
@@ -189,20 +192,20 @@ export function ApplyDialog({ tool, peer, session, orgId, keys, loading, switchT
           )}
         </Field>
         {!tool.select_in_tool && (
-          <Field label="模型">
-            <div role="radiogroup" aria-label="模型" className="space-y-2">
-              <Choice checked={!custom} title="使用默认模型（推荐）" text={tool.catalog ? "自动写入 dlazy 的模型列表和推荐的默认模型。" : "保持工具自己的模型设置，适合大多数人。"} onSelect={() => setCustom(false)} />
-              <Choice checked={custom} title="指定模型" text="让工具固定使用你选的这一个模型。" onSelect={() => setCustom(true)} />
+          <Field label={t("模型", "Model")}>
+            <div role="radiogroup" aria-label={t("模型", "Model")} className="space-y-2">
+              <Choice checked={!custom} title={t("使用默认模型（推荐）", "Use the default model (recommended)")} text={tool.catalog ? t("自动写入 dlazy 的模型列表和推荐的默认模型。", "Writes dlazy's model list and the recommended default model.") : t("保持工具自己的模型设置，适合大多数人。", "Keeps the tool's own model setting. Right for most people.")} onSelect={() => setCustom(false)} />
+              <Choice checked={custom} title={t("指定模型", "Choose a model")} text={t("让工具固定使用你选的这一个模型。", "Makes the tool always use the one model you pick.")} onSelect={() => setCustom(true)} />
             </div>
             {custom && (
               <div className="mt-2">
                 <Select
-                  label="模型"
+                  label={t("模型", "Model")}
                   up
                   search
                   value={model}
                   disabled={working || !models?.length}
-                  placeholder={!key ? "请先选择 API Key" : !models ? "正在读取模型…" : models.length ? "选择模型" : "没有可用的模型"}
+                  placeholder={!key ? t("请先选择 API Key", "Choose an API key first") : !models ? t("正在读取模型…", "Reading models…") : models.length ? t("选择模型", "Choose a model") : t("没有可用的模型", "No models available")}
                   options={(models ?? []).map((row) => (row.name && row.name !== row.id ? { value: row.id, label: row.name, hint: row.id } : { value: row.id, label: row.id }))}
                   onChange={setModel}
                 />

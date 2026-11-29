@@ -1,0 +1,57 @@
+body {
+  margin: 0;
+}
+
+.startup {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 14px;
+  background: #f4f4f4;
+  color: #4a4a4a;
+  font: 14px system-ui, sans-serif;
+  text-align: center;
+}
+
+.startup[hidden], .startup button[hidden] {
+  display: none;
+}
+
+.startup p {
+  margin: 0;
+}
+
+.startup-spinner {
+  box-sizing: border-box;
+  width: 22px;
+  height: 22px;
+  border: 2px solid #e0e0e0;
+  border-top-color: #ff5000;
+  border-radius: 50%;
+  animation: startup-spin 0.8s linear infinite;
+}
+
+.startup button {
+  padding: 7px 14px;
+  border: 1px solid #dedbd8;
+  border-radius: 8px;
+  background: #fff;
+  color: #1f1f1f;
+  font: inherit;
+  cursor: pointer;
+}
+
+.startup button:hover {
+  border-color: #ff5000;
+}
+
+@keyframes startup-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .startup-spinner { animation: none; }
+}

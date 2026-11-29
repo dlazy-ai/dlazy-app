@@ -1,24 +1,32 @@
-import { ArrowUpRight, Check, Copy, Download, KeyRound, LogOut, Play, RefreshCw, RotateCcw, Search, ShieldCheck, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { ArrowUpRight, ChartColumn, Check, Copy, Download, KeyRound, Library as Shelf, LogOut, MessagesSquare, Play, RefreshCw, RotateCcw, Settings as Cog, ShieldCheck, Wrench, Zap } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { rpc, signedOut, usable, type Key, type Session, type Tool } from "./api";
 import { ApplyDialog } from "./apply";
+import { BindDialog, bindable } from "./bind";
 import { Panel } from "./panel";
 import { Logo, ToolIcon } from "./brand";
+import { useT, type T } from "./i18n";
+import { CARD, Loading, PageHead, Figures, ROW, SearchBox, type Host } from "./kit";
+import { Library } from "./library";
+import { Sessions } from "./sessions";
+import { Settings } from "./settings";
+import { Toolbox } from "./toolbox";
+import { useUpdate } from "./updates";
+import { Usage } from "./usage";
 import { Button, Chip, Dialog, IconButton, Menu, Segmented, Select, Toast, cx, type Notice } from "./ui";
 import "./style.css";
 
-type View = "tools" | "keys";
+type View = "bind" | "tools" | "chats" | "library" | "usage" | "keys" | "settings";
 type Filter = "all" | "installed" | "applied";
-type Open = { kind: "apply" | "restore"; id: string } | { kind: "secret"; name: string; value: string };
+type Open = { kind: "apply" | "restore"; id: string } | { kind: "bind" } | { kind: "secret"; name: string; value: string };
 
-const ROLES: Record<string, string> = { owner: "所有者", admin: "管理员", member: "成员" };
-const CARD = "overflow-hidden rounded-2xl border border-line-light bg-white";
-const ROW = "flex items-center gap-4 border-b border-line-light px-5 py-3.5 last:border-b-0";
+const role = (id: string, t: T) => ({ owner: t("所有者", "Owner"), admin: t("管理员", "Admin"), member: t("成员", "Member") })[id] ?? id;
 
 function ToolRow({ tool, peer, busy, act }: { tool: Tool; peer?: Tool; busy: string; act: (action: "launch" | "download" | "apply" | "restore") => void }) {
+  const t = useT();
   const applied = tool.applied;
-  const kind = tool.desktop ? "桌面应用" : "命令行工具";
+  const kind = tool.desktop ? t("桌面应用", "Desktop app") : t("命令行工具", "Command-line tool");
   return (
     <li className={cx(ROW, "transition-colors hover:bg-black/[0.02]")}>
       <ToolIcon tool={tool} faded={!tool.installed} />
@@ -28,46 +36,50 @@ function ToolRow({ tool, peer, busy, act }: { tool: Tool; peer?: Tool; busy: str
           {applied && !applied.conflict && (
             <Chip tone="success">
               <Check aria-hidden="true" />
-              已接入
+              {t("已接入", "Connected")}
             </Chip>
           )}
-          {applied?.conflict && <Chip tone="warning" title="接入后，这个工具的配置又被别的程序改过。">配置已被外部修改</Chip>}
+          {applied?.conflict && (
+            <Chip tone="warning" title={t("接入后，这个工具的配置又被别的程序改过。", "Another program changed this tool's configuration after it was connected.")}>
+              {t("配置已被外部修改", "Changed elsewhere")}
+            </Chip>
+          )}
           {tool.config_error && (
-            <Chip tone="danger" title={tool.config_error}>
-              恢复记录异常
+            <Chip tone="danger" title={t.say(tool.config_error)}>
+              {t("恢复记录异常", "Restore record unreadable")}
             </Chip>
           )}
         </div>
         <p className="mt-0.5 truncate text-[13px] text-ash-600">
-          {[...(applied ? [applied.team_name, applied.key_name, applied.model ?? "默认模型"] : [tool.vendor, kind]), tool.shares && peer && `与 ${peer.name} 共用配置`].filter(Boolean).join(" · ")}
+          {[...(applied ? [t.displayName(applied.team_name), applied.key_name, applied.model ?? t("默认模型", "Default model")] : [t.displayName(tool.vendor), kind]), tool.shares && peer && t(`与 ${peer.name} 共用配置`, `Shares ${peer.name}'s configuration`)].filter(Boolean).join(" · ")}
         </p>
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
         {tool.installed ? (
           <Button variant="ghost" icon={<Play aria-hidden="true" />} loading={busy === `launch:${tool.id}`} disabled={!!busy} onClick={() => act("launch")}>
-            启动
+            {t("启动", "Launch")}
           </Button>
         ) : (
           <Button icon={<Download aria-hidden="true" />} disabled={!!busy} onClick={() => act("download")}>
-            下载安装
+            {t("下载安装", "Get it")}
           </Button>
         )}
         {applied ? (
           <>
             {tool.installed && !applied.conflict && (
               <Button variant="ghost" disabled={!!busy} onClick={() => act("apply")}>
-                更换
+                {t("更换", "Change")}
               </Button>
             )}
             <Button icon={<RotateCcw aria-hidden="true" />} loading={busy === `restore:${tool.id}`} disabled={!!busy} onClick={() => act("restore")}>
-              恢复
+              {t("恢复", "Restore")}
             </Button>
           </>
         ) : (
           tool.installed &&
           tool.protocol && (
             <Button variant="primary" className="min-w-16" disabled={!!busy || !!tool.config_error} onClick={() => act("apply")}>
-              接入
+              {t("接入", "Connect")}
             </Button>
           )
         )}
@@ -77,11 +89,19 @@ function ToolRow({ tool, peer, busy, act }: { tool: Tool; peer?: Tool; busy: str
 }
 
 function App() {
+  const t = useT();
+  const update = useUpdate();
   const [tools, setTools] = useState<Tool[]>();
+  const [slowTools, setSlowTools] = useState(false);
+  useEffect(() => {
+    if (tools !== undefined) return;
+    const timer = setTimeout(() => setSlowTools(true), 8000);
+    return () => clearTimeout(timer);
+  }, [tools]);
   const [session, setSession] = useState<Session>();
   const [orgId, setOrgId] = useState("");
   const [keys, setKeys] = useState<Key[]>([]);
-  const [view, setView] = useState<View>("tools");
+  const [view, setView] = useState<View>("bind");
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
   const [pending, setPending] = useState(false);
@@ -101,8 +121,9 @@ function App() {
       setKeys([]);
       setOpen(undefined);
     }
-    setNotice({ message, error: true });
+    setNotice({ message: t.say(message), error: true });
   }
+  const host: Host = { report, notify: (message) => setNotice({ message, error: false }) };
 
   async function run(label: string, action: () => Promise<unknown>, success?: string) {
     setBusy(label);
@@ -206,7 +227,7 @@ function App() {
         setOrgId("");
         setKeys([]);
       },
-      "已退出登录。已经接入的工具不受影响。",
+      t("已退出登录。已经接入的工具不受影响。", "Signed out. Tools you have connected keep working."),
     );
   const switchTeam = (id: string) => void run("team", () => loadKeys(id));
   const close = () => {
@@ -224,11 +245,11 @@ function App() {
           await refreshTools();
         }
       },
-      `已恢复 ${tool.name} 原来的配置，重新启动工具后生效。`,
+      t(`已恢复 ${tool.name} 原来的配置，重新启动工具后生效。`, `${tool.name} is back to its original configuration. Restart the tool for it to take effect.`),
     );
   }
   function act(tool: Tool, action: "launch" | "download" | "apply" | "restore") {
-    if (action === "launch") void run(`launch:${tool.id}`, () => rpc("launch_tool", { toolId: tool.id }), `正在打开 ${tool.name}…`);
+    if (action === "launch") void run(`launch:${tool.id}`, () => rpc("launch_tool", { toolId: tool.id }), t(`正在打开 ${tool.name}…`, `Opening ${tool.name}…`));
     else if (action === "download") page(tool.id);
     else if (action === "apply") setOpen({ kind: "apply", id: tool.id });
     else if (tool.applied?.conflict) setOpen({ kind: "restore", id: tool.id });
@@ -257,12 +278,13 @@ function App() {
   const shown = all.filter((tool) => (filter === "all" || (filter === "installed" && tool.installed) || (filter === "applied" && tool.applied)) && `${tool.name} ${tool.vendor}`.toLowerCase().includes(needle));
   // Connected tools come first, tools that are not on this computer last.
   const groups = [
-    { title: "已安装", rows: [...shown.filter((tool) => tool.installed && tool.applied), ...shown.filter((tool) => tool.installed && !tool.applied)] },
-    { title: "未安装", rows: shown.filter((tool) => !tool.installed) },
+    { title: t("已安装", "Installed"), rows: [...shown.filter((tool) => tool.installed && tool.applied), ...shown.filter((tool) => tool.installed && !tool.applied)] },
+    { title: t("未安装", "Not installed"), rows: shown.filter((tool) => !tool.installed) },
   ].filter((group) => group.rows.length);
   const installed = all.filter((tool) => tool.installed).length;
   const applied = all.filter((tool) => tool.applied).length;
-  const active = open && open.kind !== "secret" ? all.find((tool) => tool.id === open.id) : undefined;
+  const active = open && (open.kind === "apply" || open.kind === "restore") ? all.find((tool) => tool.id === open.id) : undefined;
+  const ready = bindable(all).length;
   const team = session?.orgs.find((org) => org.id === orgId);
 
   const account = !session && (
@@ -271,138 +293,178 @@ function App() {
         <ShieldCheck className="size-5" aria-hidden="true" />
       </span>
       <div className="min-w-0 flex-1">
-        <h2 className="font-display text-[15px] font-semibold">{pending ? "请在浏览器里完成授权" : "登录 dlazy 账号"}</h2>
-        <p className="mt-0.5 text-[13px] text-ash-600">{pending ? "授权后回到这里，会自动完成登录。" : "登录后，就能用团队的 API Key 接入本机的 AI 工具。"}</p>
+        <h2 className="font-display text-[15px] font-semibold">{pending ? t("请在浏览器里完成授权", "Approve the sign-in in your browser") : t("登录 dlazy 账号", "Sign in to dlazy")}</h2>
+        <p className="mt-0.5 text-[13px] text-ash-600">{pending ? t("授权后回到这里，会自动完成登录。", "Come back here afterwards and you will be signed in.") : t("登录后，就能用团队的 API Key 接入本机的 AI 工具。", "Once signed in, you can connect the AI tools on this computer with your team's API keys.")}</p>
       </div>
       {pending ? (
         <Button size="md" disabled={!!busy} onClick={cancelSignIn}>
-          取消
+          {t("取消", "Cancel")}
         </Button>
       ) : (
         <Button size="md" variant="primary" icon={<ArrowUpRight aria-hidden="true" />} loading={busy === "login"} onClick={signIn}>
-          在浏览器登录
+          {t("在浏览器登录", "Sign in with browser")}
         </Button>
       )}
     </section>
   );
 
-  return (
-    <div className="relative min-h-screen">
-      <div className="hero-grid pointer-events-none absolute inset-x-0 top-0 h-72" aria-hidden="true" />
-      <header className="sticky top-0 z-20 border-b border-line-light bg-ash-200/80 backdrop-blur-md">
-        <div className="mx-auto grid h-14 max-w-[960px] grid-cols-[1fr_auto_1fr] items-center gap-3 px-6">
-          <button type="button" title="打开 dlazy.com" onClick={() => page("home")} className="flex items-center gap-2 justify-self-start rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary">
-            <Logo />
-          </button>
-          <Segmented
-            label="页面"
-            value={view}
-            onChange={setView}
-            options={[
-              { value: "tools", label: "AI 工具" },
-              { value: "keys", label: "团队与密钥" },
-            ]}
-          />
-          <div className="flex min-w-0 items-center justify-end gap-2">
-            {session ? (
-              <>
-                {session.orgs.length > 1 && (
-                  <div className="w-36 min-w-0 max-[760px]:hidden">
-                    <Select small end label="当前团队" placeholder="选择团队" value={orgId} disabled={!!busy} options={session.orgs.map((org) => ({ value: org.id, label: org.name }))} onChange={switchTeam} />
-                  </div>
-                )}
-                <Menu
-                  label="账号"
-                  trigger={<span className="flex size-7 items-center justify-center rounded-full bg-ash-900 font-display text-xs font-semibold uppercase text-white">{session.user.name.trim().slice(0, 1) || "D"}</span>}
-                  heading={
-                    <>
-                      <p className="truncate text-sm font-medium">{session.user.name}</p>
-                      {team && <p className="truncate text-xs text-ash-500">{team.name}</p>}
-                    </>
-                  }
-                  items={[
-                    { label: "打开网页控制台", icon: <ArrowUpRight aria-hidden="true" />, onSelect: () => page("manage") },
-                    { label: "退出登录", icon: <LogOut aria-hidden="true" />, onSelect: signOut },
-                  ]}
-                />
-              </>
-            ) : pending ? (
-              <Chip tone="brand">等待浏览器授权…</Chip>
-            ) : (
-              <Button variant="primary" loading={busy === "login"} onClick={signIn}>
-                登录
-              </Button>
+  // A wide window has room for a side bar; a narrow one keeps the pages in a row across the top.
+  const pages: { value: View; label: string; icon: ReactNode; dot?: boolean }[][] = [
+    [
+      { value: "bind", label: t("一键绑定", "Connect"), icon: <Zap aria-hidden="true" /> },
+      { value: "tools", label: t("工具", "Tools"), icon: <Wrench aria-hidden="true" /> },
+      { value: "chats", label: t("会话", "Sessions"), icon: <MessagesSquare aria-hidden="true" /> },
+      { value: "library", label: t("资源库", "Library"), icon: <Shelf aria-hidden="true" /> },
+      { value: "usage", label: t("用量", "Usage"), icon: <ChartColumn aria-hidden="true" /> },
+    ],
+    [
+      { value: "keys", label: t("密钥", "Keys"), icon: <KeyRound aria-hidden="true" /> },
+      { value: "settings", label: t("设置", "Settings"), icon: <Cog aria-hidden="true" />, dot: !!update.status?.latest },
+    ],
+  ];
+  const home = (
+    <button type="button" title={t("打开 dlazy.com", "Open dlazy.com")} onClick={() => page("home")} className="flex items-center gap-2 justify-self-start rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary">
+      <Logo />
+    </button>
+  );
+  const teams = (side: boolean) =>
+    session &&
+    session.orgs.length > 1 && <Select small up={side} end={!side} label={t("当前团队", "Current team")} placeholder={t("选择团队", "Choose a team")} value={orgId} disabled={!!busy} options={session.orgs.map((org) => ({ value: org.id, label: org.name }))} onChange={switchTeam} />;
+  const member = (side: boolean) =>
+    session ? (
+      <Menu
+        side={side}
+        label={t("账号", "Account")}
+        trigger={
+          <>
+            <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-ash-900 font-display text-xs font-semibold uppercase text-white">{session.user.name.trim().slice(0, 1) || "D"}</span>
+            {side && (
+              <span className="min-w-0 text-left leading-tight">
+                <span className="block truncate text-[13px] font-medium text-ash-900">{session.user.name}</span>
+                {team && <span className="block truncate text-[11px] font-normal text-ash-500">{team.name}</span>}
+              </span>
             )}
-          </div>
+          </>
+        }
+        heading={
+          side ? undefined : (
+            <>
+              <p className="truncate text-sm font-medium">{session.user.name}</p>
+              {team && <p className="truncate text-xs text-ash-500">{team.name}</p>}
+            </>
+          )
+        }
+        items={[
+          { label: t("打开网页控制台", "Open the web console"), icon: <ArrowUpRight aria-hidden="true" />, onSelect: () => page("manage") },
+          { label: t("退出登录", "Sign out"), icon: <LogOut aria-hidden="true" />, onSelect: signOut },
+        ]}
+      />
+    ) : pending ? (
+      <Chip tone="brand">{t("等待浏览器授权…", "Waiting for the browser…")}</Chip>
+    ) : (
+      <Button variant="primary" className={side ? "w-full" : undefined} loading={busy === "login"} onClick={signIn}>
+        {t("登录", "Sign in")}
+      </Button>
+    );
+
+  return (
+    <div className="relative min-h-screen min-[1000px]:pl-[208px]">
+      <div className="hero-grid pointer-events-none absolute inset-x-0 top-0 h-72" aria-hidden="true" />
+      <aside className="fixed inset-y-0 left-0 z-20 hidden w-[208px] flex-col border-r border-line-light bg-ash-200/80 backdrop-blur-md min-[1000px]:flex">
+        <div className="flex h-14 shrink-0 items-center px-5">{home}</div>
+        <nav aria-label={t("页面", "Page")} className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-3 pb-3 pt-1">
+          {pages.map((group, at) => (
+            <ul key={at} className={cx("space-y-0.5", at > 0 && "mt-3 border-t border-line-light pt-3")}>
+              {group.map((item) => (
+                <li key={item.value}>
+                  <button
+                    type="button"
+                    aria-current={item.value === view ? "page" : undefined}
+                    onClick={() => setView(item.value)}
+                    className={cx(
+                      "flex h-9 w-full items-center gap-2.5 rounded-lg px-3 text-sm font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary [&_svg]:size-4 [&_svg]:shrink-0",
+                      item.value === view ? "bg-white text-ash-900 shadow-sm ring-1 ring-black/[0.05] [&_svg]:text-primary-strong" : "text-ash-600 hover:bg-black/[0.04] hover:text-ash-900",
+                    )}
+                  >
+                    {item.icon}
+                    <span className="min-w-0 flex-1 truncate text-left">{item.label}</span>
+                    {item.dot && <span className="size-1.5 rounded-full bg-primary" />}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ))}
+        </nav>
+        <div className="shrink-0 space-y-2 border-t border-line-light p-3">
+          {teams(true)}
+          {member(true)}
+        </div>
+      </aside>
+
+      <header className="sticky top-0 z-20 border-b border-line-light bg-ash-200/80 backdrop-blur-md min-[1000px]:hidden">
+        <div className="mx-auto grid h-14 max-w-[1080px] grid-cols-[1fr_auto_1fr] items-center gap-3 px-6">
+          {home}
+          <Segmented small label={t("页面", "Page")} value={view} onChange={setView} options={pages.flat().map(({ value, label, dot }) => ({ value, label, dot }))} />
+          <div className="flex min-w-0 items-center justify-end gap-2">{member(false)}</div>
         </div>
       </header>
 
-      <main className="relative mx-auto max-w-[960px] px-6 pb-20 pt-10">
-        {view === "tools" ? (
+      <main className="relative mx-auto max-w-[1080px] px-6 pb-20 pt-10">
+        {view === "settings" ? (
+          <Settings page={page} report={report} />
+        ) : view === "tools" ? (
+          <Toolbox tools={tools} refresh={refreshTools} page={page} launch={(tool) => act(tool, "launch")} busy={busy} host={host} />
+        ) : view === "chats" ? (
+          <Sessions host={host} />
+        ) : view === "library" ? (
+          <Library host={host} />
+        ) : view === "usage" ? (
+          <Usage page={page} />
+        ) : view === "bind" ? (
           <>
-            <div className="mb-8 flex items-end justify-between gap-6">
-              <div className="min-w-0">
-                <p className="eyebrow">Desktop</p>
-                <h1 className="mt-3 text-balance font-display text-[34px] font-bold leading-[1.1] tracking-tight">
-                  为 AI 工具接入 <span className="font-pixel font-normal tracking-normal text-primary">dlazy</span>
-                </h1>
-                <p className="mt-3 max-w-xl text-[15px] leading-6 text-ash-600">选一把 API Key，一键写进本机的 AI 工具。不想用了，随时一键恢复原样。</p>
-              </div>
-              <dl className="flex shrink-0 gap-7 pb-1 max-[720px]:hidden">
-                {[
-                  ["已安装", installed],
-                  ["已接入", applied],
-                ].map(([label, count]) => (
-                  <div key={label} className="text-right">
-                    <dd className="font-display text-2xl font-bold tabular-nums">{tools ? count : "–"}</dd>
-                    <dt className="text-[10px] uppercase tracking-wider text-ash-500">{label}</dt>
-                  </div>
-                ))}
-              </dl>
-            </div>
+            <PageHead eyebrow="Desktop" title={t("为 AI 工具接入", "Connect your AI tools to")} accent="dlazy" text={t("选一把 API Key，一键写进本机的 AI 工具。不想用了，随时一键恢复原样。", "Pick an API key and write it into the AI tools on this computer in one click. One more click puts everything back.")}>
+              <Figures
+                rows={[
+                  [t("已安装", "Installed"), tools ? installed : "–"],
+                  [t("已接入", "Connected"), tools ? applied : "–"],
+                ]}
+              />
+            </PageHead>
 
             {account}
 
             <div className="mb-3 flex items-center justify-between gap-3">
               <Segmented
                 small
-                label="筛选工具"
+                label={t("筛选工具", "Filter tools")}
                 value={filter}
                 onChange={setFilter}
                 options={[
-                  { value: "all", label: "全部", count: all.length },
-                  { value: "installed", label: "已安装", count: installed },
-                  { value: "applied", label: "已接入", count: applied },
+                  { value: "all", label: t("全部", "All"), count: all.length },
+                  { value: "installed", label: t("已安装", "Installed"), count: installed },
+                  { value: "applied", label: t("已接入", "Connected"), count: applied },
                 ]}
               />
               <div className="flex items-center gap-1">
-                <label className="flex h-8 w-48 items-center gap-2 rounded-lg border border-line-medium bg-white px-2.5 focus-within:border-line-strong">
-                  <Search className="size-3.5 shrink-0 text-ash-500" aria-hidden="true" />
-                  <input name="search" aria-label="搜索工具" placeholder="搜索工具" value={search} onChange={(event) => setSearch(event.target.value)} className="w-full min-w-0 bg-transparent text-[13px] outline-none placeholder:text-ash-500" />
-                  {search && (
-                    <button type="button" aria-label="清空搜索" onClick={() => setSearch("")} className="text-ash-500 hover:text-ash-900">
-                      <X className="size-3.5" aria-hidden="true" />
-                    </button>
-                  )}
-                </label>
-                <IconButton label="重新检测本机工具" loading={busy === "detect"} disabled={!!busy} onClick={() => void run("detect", refreshTools)}>
+                <SearchBox label={t("搜索工具", "Search tools")} value={search} onChange={setSearch} />
+                <IconButton label={t("重新检测本机工具", "Look for tools again")} loading={busy === "detect"} disabled={!!busy} onClick={() => void run("detect", refreshTools)}>
                   <RefreshCw aria-hidden="true" />
                 </IconButton>
+                <Button variant="primary" className="ml-1" icon={<Zap aria-hidden="true" />} disabled={!!busy || !ready} title={tools && !ready ? t("本机没有可以接入的工具", "No tool on this computer can be connected") : undefined} onClick={() => setOpen({ kind: "bind" })}>
+                  {t("一键绑定", "Connect in one go")}
+                </Button>
               </div>
             </div>
 
-            {!tools ? (
-              <ul className={CARD} aria-label="正在检测本机工具">
-                {[0, 1, 2, 3, 4].map((row) => (
-                  <li key={row} className={cx(ROW, "animate-pulse")}>
-                    <span className="size-10 rounded-xl bg-ash-300" />
-                    <span className="flex-1 space-y-2">
-                      <span className="block h-3.5 w-36 rounded bg-ash-300" />
-                      <span className="block h-3 w-52 rounded bg-ash-300/70" />
-                    </span>
-                  </li>
-                ))}
-              </ul>
+            {!tools && slowTools ? (
+              <div className={cx(CARD, "flex items-center justify-between gap-4 px-5 py-4")}>
+                <p role="status" className="text-sm text-ash-600">{t("检测本机工具耗时较长，可以刷新重试。", "Looking for tools is taking longer than expected.")}</p>
+                <Button icon={<RefreshCw aria-hidden="true" />} onClick={() => window.location.reload()}>
+                  {t("刷新重试", "Reload and retry")}
+                </Button>
+              </div>
+            ) : !tools ? (
+              <Loading label={t("正在检测本机工具", "Looking for tools on this computer")} rows={5} />
             ) : groups.length ? (
               groups.map((group) => (
                 <section key={group.title} className="mb-6 animate-fade-up">
@@ -419,7 +481,13 @@ function App() {
                 </section>
               ))
             ) : (
-              <p className={cx(CARD, "px-5 py-12 text-center text-sm text-ash-600")}>{needle ? `没有找到“${search.trim()}”。` : filter === "applied" ? "还没有接入任何工具。" : filter === "installed" ? "没有检测到已安装的工具，可以在“全部”里下载安装。" : "没有可用的工具。"}</p>
+              <p className={cx(CARD, "px-5 py-12 text-center text-sm text-ash-600")}>{needle
+                  ? t(`没有找到“${search.trim()}”。`, `Nothing found for "${search.trim()}".`)
+                  : filter === "applied"
+                    ? t("还没有接入任何工具。", "No tools are connected yet.")
+                    : filter === "installed"
+                      ? t("没有检测到已安装的工具，可以在“全部”里下载安装。", "No installed tools were found. You can get them under All.")
+                      : t("没有可用的工具。", "No tools available.")}</p>
             )}
           </>
         ) : (
@@ -427,9 +495,9 @@ function App() {
             <div className="mb-8">
               <p className="eyebrow">Teams</p>
               <h1 className="mt-3 font-display text-[34px] font-bold leading-[1.1] tracking-tight">
-                团队与 <span className="font-pixel font-normal tracking-normal text-primary">API Key</span>
+                {t("团队与", "Teams &")} <span className="font-pixel font-normal tracking-normal text-primary">{t("API Key", "API keys")}</span>
               </h1>
-              <p className="mt-3 max-w-xl text-[15px] leading-6 text-ash-600">切换团队，查看可以用来接入 AI 工具的 API Key。</p>
+              <p className="mt-3 max-w-xl text-[15px] leading-6 text-ash-600">{t("切换团队，查看可以用来接入 AI 工具的 API Key。", "Switch teams and see the API keys you can connect AI tools with.")}</p>
             </div>
 
             {account}
@@ -437,7 +505,9 @@ function App() {
             {session && (
               <div className="grid animate-fade-up grid-cols-[250px_1fr] items-start gap-5 max-[760px]:grid-cols-1">
                 <section>
-                  <h2 className="label mb-2 px-1">我的团队 · {session.orgs.length}</h2>
+                  <h2 className="label mb-2 px-1">
+                    {t("我的团队", "My teams")} · {session.orgs.length}
+                  </h2>
                   <ul className={CARD}>
                     {session.orgs.map((org) => (
                       <li key={org.id} className="border-b border-line-light last:border-b-0">
@@ -451,13 +521,13 @@ function App() {
                           <span className={cx("flex size-8 shrink-0 items-center justify-center rounded-lg font-display text-sm font-bold uppercase", org.id === orgId ? "bg-primary/10 text-primary-strong" : "bg-ash-300 text-ash-600")}>{org.name.trim().slice(0, 1)}</span>
                           <span className="min-w-0 flex-1">
                             <span className="block truncate text-sm font-medium">{org.name}</span>
-                            <span className="block text-xs text-ash-500">{ROLES[org.role] ?? org.role}</span>
+                            <span className="block text-xs text-ash-500">{role(org.role, t)}</span>
                           </span>
                           {org.id === orgId && <Check className="size-4 shrink-0 text-primary" aria-hidden="true" />}
                         </button>
                       </li>
                     ))}
-                    {!session.orgs.length && <li className="px-4 py-8 text-center text-sm text-ash-600">你还没有加入任何团队。</li>}
+                    {!session.orgs.length && <li className="px-4 py-8 text-center text-sm text-ash-600">{t("你还没有加入任何团队。", "You are not in any team yet.")}</li>}
                   </ul>
                 </section>
 
@@ -465,7 +535,7 @@ function App() {
                   <div className="mb-2 flex items-center justify-between px-1">
                     <h2 className="label">API Key · {keys.length}</h2>
                     <button type="button" onClick={() => page("manage")} className="inline-flex items-center gap-1 text-[13px] font-medium text-primary-strong hover:text-primary">
-                      在网页管理
+                      {t("在网页管理", "Manage on the web")}
                       <ArrowUpRight className="size-3.5" aria-hidden="true" />
                     </button>
                   </div>
@@ -478,7 +548,7 @@ function App() {
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2">
                             <h3 className="truncate font-display text-[15px] font-semibold">{key.name}</h3>
-                            {key.expired ? <Chip tone="danger">已过期</Chip> : !key.enabled ? <Chip>已停用</Chip> : usable(key) ? <Chip tone="success">可用</Chip> : <Chip>团队成员创建</Chip>}
+                            {key.expired ? <Chip tone="danger">{t("已过期", "Expired")}</Chip> : !key.enabled ? <Chip>{t("已停用", "Disabled")}</Chip> : usable(key) ? <Chip tone="success">{t("可用", "Usable")}</Chip> : <Chip>{t("团队成员创建", "A teammate's")}</Chip>}
                           </div>
                           <p className="mt-0.5 truncate font-mono text-xs text-ash-500">
                             {key.key_prefix}••••{key.key_last4}
@@ -486,23 +556,23 @@ function App() {
                         </div>
                         {key.is_mine && (
                           <Button loading={busy === `reveal:${key.id}`} disabled={!!busy} onClick={() => reveal(key)}>
-                            查看
+                            {t("查看", "Show")}
                           </Button>
                         )}
                       </li>
                     ))}
                     {!keys.length && (
                       <li className="px-5 py-12 text-center">
-                        <p className="text-sm text-ash-600">{!orgId ? "选择一个团队，查看它的 API Key。" : busy === "team" ? "正在读取 API Key…" : "这个团队还没有你能查看的 API Key。"}</p>
+                        <p className="text-sm text-ash-600">{!orgId ? t("选择一个团队，查看它的 API Key。", "Choose a team to see its API keys.") : busy === "team" ? t("正在读取 API Key…", "Reading API keys…") : t("这个团队还没有你能查看的 API Key。", "This team has no API keys you can see yet.")}</p>
                         {orgId && busy !== "team" && (
                           <Button className="mt-4" icon={<ArrowUpRight aria-hidden="true" />} onClick={() => page("manage")}>
-                            去网页创建
+                            {t("去网页创建", "Create on the web")}
                           </Button>
                         )}
                       </li>
                     )}
                   </ul>
-                  <p className="mt-3 px-1 text-xs leading-5 text-ash-500">只有你自己创建、且未停用和过期的 API Key 才能接入工具。</p>
+                  <p className="mt-3 px-1 text-xs leading-5 text-ash-500">{t("只有你自己创建、且未停用和过期的 API Key 才能接入工具。", "Only API keys you created yourself, that are enabled and not expired, can be connected to a tool.")}</p>
                 </section>
               </div>
             )}
@@ -524,7 +594,7 @@ function App() {
           close={() => setOpen(undefined)}
           done={() => {
             setOpen(undefined);
-            setNotice({ message: `${active.name} 已接入 dlazy，重新启动工具后生效。`, error: false });
+            setNotice({ message: t(`${active.name} 已接入 dlazy，重新启动工具后生效。`, `${active.name} is connected to dlazy. Restart the tool for it to take effect.`), error: false });
             refreshTools().catch(report);
           }}
           failed={(message) => {
@@ -534,23 +604,39 @@ function App() {
         />
       )}
 
+      {open?.kind === "bind" && (
+        <BindDialog
+          tools={all}
+          session={session}
+          orgId={orgId}
+          keys={keys}
+          loading={busy === "team"}
+          switchTeam={switchTeam}
+          signIn={signIn}
+          manage={() => page("manage")}
+          close={() => setOpen(undefined)}
+          changed={() => void refreshTools().catch(() => {})}
+          expired={report}
+        />
+      )}
+
       {open?.kind === "restore" && active && (
         <Dialog
-          title={`恢复 ${active.name}`}
+          title={t(`恢复 ${active.name}`, `Restore ${active.name}`)}
           lead={<ToolIcon tool={active} />}
           close={close}
           footer={
             <>
               <Button size="md" variant="ghost" disabled={!!busy} onClick={close}>
-                保留当前配置
+                {t("保留当前配置", "Keep it as it is")}
               </Button>
               <Button size="md" variant="primary" loading={busy === `restore:${active.id}`} onClick={() => restore(active, true)}>
-                恢复原配置
+                {t("恢复原配置", "Restore the original")}
               </Button>
             </>
           }
         >
-          <p className="text-sm leading-6 text-ash-600">{active.name} 的配置在接入之后又被修改过。恢复会回到接入之前的样子，这些改动会被覆盖。</p>
+          <p className="text-sm leading-6 text-ash-600">{t(`${active.name} 的配置在接入之后又被修改过。恢复会回到接入之前的样子，这些改动会被覆盖。`, `${active.name}'s configuration was changed after it was connected. Restoring goes back to how it was before connecting, and those changes are lost.`)}</p>
         </Dialog>
       )}
 
@@ -566,16 +652,16 @@ function App() {
           footer={
             <>
               <Button size="md" variant="ghost" onClick={close}>
-                完成
+                {t("完成", "Done")}
               </Button>
               <Button size="md" variant="primary" icon={copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />} onClick={() => void copy(open.value)}>
-                {copied ? "已复制" : "复制"}
+                {copied ? t("已复制", "Copied") : t("复制", "Copy")}
               </Button>
             </>
           }
         >
-          <p className="text-sm leading-6 text-ash-600">这是完整的 API Key，请妥善保管，不要发给别人。</p>
-          <input ref={secret} readOnly name="secret" aria-label="完整 API Key" value={open.value} onFocus={(event) => event.target.select()} className="mt-3 h-10 w-full rounded-lg border border-line-medium bg-ash-100 px-3 font-mono text-[13px] outline-none focus:border-line-strong" />
+          <p className="text-sm leading-6 text-ash-600">{t("这是完整的 API Key，请妥善保管，不要发给别人。", "This is the whole API key. Keep it safe and do not send it to anyone.")}</p>
+          <input ref={secret} readOnly name="secret" aria-label={t("完整 API Key", "The whole API key")} value={open.value} onFocus={(event) => event.target.select()} className="mt-3 h-10 w-full rounded-lg border border-line-medium bg-ash-100 px-3 font-mono text-[13px] outline-none focus:border-line-strong" />
         </Dialog>
       )}
 
@@ -584,5 +670,14 @@ function App() {
   );
 }
 
-// The tray panel is the same page opened as `index.html#panel`.
-createRoot(document.getElementById("root")!).render(location.hash === "#panel" ? <Panel /> : <App />);
+function DesktopWindow() {
+  useLayoutEffect(() => {
+    document.getElementById("startup")?.setAttribute("hidden", "");
+    window.dispatchEvent(new Event("dlazy:ready"));
+  }, []);
+
+  // The tray panel is the same page opened with the #panel fragment.
+  return location.hash === "#panel" ? <Panel /> : <App />;
+}
+
+createRoot(document.getElementById("root")!).render(<DesktopWindow />);

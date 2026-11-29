@@ -37,7 +37,7 @@ impl Model {
 
 type Change = (PathBuf, Option<String>, String);
 
-fn object(v: &mut Value) -> Result<&mut Map<String, Value>> {
+pub(crate) fn object(v: &mut Value) -> Result<&mut Map<String, Value>> {
     v.as_object_mut().context("配置结构与当前版本不兼容")
 }
 fn node<'a>(root: &'a mut Value, key: &str) -> Result<&'a mut Value> {
@@ -81,7 +81,7 @@ fn edit(path: PathBuf, transform: impl FnOnce(&str) -> Result<String>) -> Result
         .with_context(|| format!("无法更新 {}", path.display()))?;
     Ok((path, before, after))
 }
-fn parse(raw: &str, yaml: bool) -> Result<Value> {
+pub(crate) fn parse(raw: &str, yaml: bool) -> Result<Value> {
     let raw = raw.trim_start_matches('\u{feff}');
     if raw.trim().is_empty() {
         Ok(json!({}))
@@ -147,7 +147,7 @@ fn splice_yaml(raw: &str, before: &Value, after: &Value) -> Option<String> {
     // Anchors, flow style or odd keys: only trust a result that reads back as intended.
     (serde_yaml::from_str::<Value>(&out).ok()? == *after).then_some(out)
 }
-fn print(root: &Value, yaml: bool) -> Result<String> {
+pub(crate) fn print(root: &Value, yaml: bool) -> Result<String> {
     if yaml {
         Ok(serde_yaml::to_string(root)?)
     } else {
@@ -219,6 +219,32 @@ fn dotenv(raw: &str, updates: &[(&str, &str)], removed: &[&str]) -> String {
         .collect();
     kept.extend(updates.iter().map(|(name, val)| format!("{name}={val}")));
     format!("{}\n", kept.join("\n"))
+}
+
+/// The folder OpenCode keeps its settings, instructions and skills in.
+pub fn opencode_dir(home: &Path) -> PathBuf {
+    let folder = dir(home, "OPENCODE_CONFIG_DIR", ".");
+    if folder == home.join(".") {
+        dir(home, "XDG_CONFIG_HOME", ".config").join("opencode")
+    } else {
+        folder
+    }
+}
+
+/// The settings file OpenCode reads.
+pub fn opencode_config(home: &Path) -> PathBuf {
+    let folder = opencode_dir(home);
+    let config = ["opencode.jsonc", "opencode.json", "config.json"]
+        .iter()
+        .map(|n| folder.join(n))
+        .find(|p| p.exists())
+        .unwrap_or_else(|| folder.join("opencode.json"));
+    let path = dir(home, "OPENCODE_CONFIG", ".");
+    if path == home.join(".") {
+        config
+    } else {
+        path
+    }
 }
 
 /// Model names Claude Code resolves itself, which keep working through the gateway.
@@ -359,20 +385,7 @@ impl Plan<'_> {
             }
             "claude-desktop" => claude_desktop(home, &anthropic, key, models, forced),
             "opencode" => {
-                let folder = dir(home, "OPENCODE_CONFIG_DIR", ".");
-                let folder = if folder == home.join(".") {
-                    dir(home, "XDG_CONFIG_HOME", ".config").join("opencode")
-                } else {
-                    folder
-                };
-                let config = ["opencode.jsonc", "opencode.json", "config.json"]
-                    .iter()
-                    .map(|n| folder.join(n))
-                    .find(|p| p.exists())
-                    .unwrap_or_else(|| folder.join("opencode.json"));
-                let path = dir(home, "OPENCODE_CONFIG", ".");
-                let path = if path == home.join(".") { config } else { path };
-                Ok(vec![data(path, |root| {
+                Ok(vec![data(opencode_config(home), |root| {
                     fresh(
                         node(root, "provider")?,
                         "dlazy",

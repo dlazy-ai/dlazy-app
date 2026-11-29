@@ -180,9 +180,142 @@ impl Backup {
     }
 }
 
+/// Changes a tool file that restore records may cover, for edits that are not part of
+/// connecting a key: an MCP server, for example. The same change goes into the saved
+/// "before" text of every record that covers the file, so restoring later keeps it, and a
+/// file that was untouched since its key was applied still counts as untouched.
+///
+/// `adds` says the change puts something in. Only then is a file created that did not exist.
+pub fn amend(
+    records: &Path,
+    target: &Path,
+    adds: bool,
+    transform: &dyn Fn(&str) -> Result<String>,
+) -> Result<()> {
+    let live = read(target)?;
+    if live.is_none() && !adds {
+        return Ok(());
+    }
+    let next = transform(live.as_deref().unwrap_or_default())
+        .with_context(|| format!("无法更新 {}", target.display()))?;
+    if live.as_deref() == Some(next.as_str()) {
+        return Ok(());
+    }
+    let mut journals = Vec::new();
+    for entry in fs::read_dir(records).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !(name.starts_with("restore-") && name.ends_with(".json")) {
+            continue;
+        }
+        let path = entry.path();
+        let Some(raw) = read(&path)? else { continue };
+        let mut backup: Backup = serde_json::from_str(&raw).context("本地恢复记录无法读取")?;
+        let mut covered = false;
+        for file in backup.files.iter_mut().filter(|file| file.path == target) {
+            covered = true;
+            if live.as_deref().map(hash).as_deref() == Some(&file.applied) {
+                file.applied = hash(&next);
+            }
+            match &file.before {
+                Some(text) => file.before = Some(transform(text)?),
+                None if adds => file.before = Some(transform("")?),
+                None => {}
+            }
+        }
+        if covered {
+            journals.push((path, raw, serde_json::to_string(&backup)?));
+        }
+    }
+    for (path, _, text) in &journals {
+        write(path, Some(text))?;
+    }
+    if let Err(error) = write(target, Some(&next)) {
+        for (path, raw, _) in &journals {
+            let _ = write(path, Some(raw));
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
+/// Copies a file or a whole folder. Links inside it stay links.
+pub fn copy_all(from: &Path, to: &Path) -> Result<()> {
+    let meta = fs::symlink_metadata(from)?;
+    if meta.is_dir() {
+        fs::create_dir_all(to)?;
+        for entry in fs::read_dir(from)? {
+            let entry = entry?;
+            copy_all(&entry.path(), &to.join(entry.file_name()))?;
+        }
+        return Ok(());
+    }
+    #[cfg(unix)]
+    if meta.file_type().is_symlink() {
+        std::os::unix::fs::symlink(fs::read_link(from)?, to)?;
+        return Ok(());
+    }
+    fs::copy(from, to)?;
+    Ok(())
+}
+
+fn remove_all(path: &Path) -> std::io::Result<()> {
+    if fs::symlink_metadata(path)?.is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
+}
+
+/// Moves a file or folder, also to another disk. When that fails, it stays where it was.
+pub fn relocate(from: &Path, to: &Path) -> Result<()> {
+    if fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    if let Err(error) = copy_all(from, to) {
+        let _ = remove_all(to);
+        return Err(error);
+    }
+    remove_all(from)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_edit_outside_the_key_survives_restoring() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let journal = dir.path().join("restore-tool.json");
+        let config = dir.path().join("config");
+        let created = dir.path().join("created");
+        write(&config, Some("original"))?;
+        Backup::apply(
+            &journal,
+            "key".into(),
+            "team".into(),
+            None,
+            vec![
+                (config.clone(), Some("original".into()), "original+key".into()),
+                (created.clone(), None, "key".into()),
+            ],
+        )?;
+        let add = |text: &str| Ok(format!("{text}+mcp"));
+        amend(dir.path(), &config, true, &add)?;
+        amend(dir.path(), &created, true, &add)?;
+        assert_eq!(read(&config)?.as_deref(), Some("original+key+mcp"));
+        let backup = Backup::load(&journal)?.unwrap();
+        assert!(!backup.conflict()?);
+        backup.restore(&journal, false)?;
+        assert_eq!(read(&config)?.as_deref(), Some("original+mcp"));
+        assert_eq!(read(&created)?.as_deref(), Some("+mcp"));
+
+        // Taking something out never creates a file, and an unchanged file is left alone.
+        let missing = dir.path().join("missing");
+        amend(dir.path(), &missing, false, &|_| Ok("x".into()))?;
+        assert!(!missing.exists());
+        Ok(())
+    }
 
     #[test]
     fn restore_keeps_new_edits_until_explicitly_confirmed() -> Result<()> {

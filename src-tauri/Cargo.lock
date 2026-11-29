@@ -825,11 +825,12 @@ dependencies = [
 
 [[package]]
 name = "dlazy-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "dirs 6.0.0",
  "json5",
+ "memchr",
  "open",
  "rand 0.8.8",
  "reqwest 0.12.28",
