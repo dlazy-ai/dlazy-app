@@ -78,7 +78,7 @@ pub const TOOLS: &[Tool] = &[
         "Codex CLI",
         "OpenAI",
         "codex",
-        "https://developers.openai.com/codex/cli",
+        "https://learn.chatgpt.com/docs/codex/cli",
         Some("openai"),
         false,
         false
@@ -90,7 +90,7 @@ pub const TOOLS: &[Tool] = &[
         vendor: "OpenAI",
         binary: None,
         desktop: &["ChatGPT", "Codex"],
-        url: "https://chatgpt.com/download",
+        url: "https://chatgpt.com/download/",
         protocol: Some("openai"),
         catalog: false,
         select_in_tool: false,
@@ -111,7 +111,7 @@ pub const TOOLS: &[Tool] = &[
         "OpenCode",
         "Anomaly",
         "opencode",
-        "https://opencode.ai/download",
+        "https://opencode.ai/docs/",
         Some("openai"),
         true,
         false
@@ -141,7 +141,7 @@ pub const TOOLS: &[Tool] = &[
         "Grok Build",
         "xAI",
         "grok",
-        "https://x.ai/build",
+        "https://docs.x.ai/build/overview#install",
         Some("openai"),
         true,
         false
@@ -171,7 +171,7 @@ pub const TOOLS: &[Tool] = &[
         "DeepSeek Harness",
         "DeepSeek",
         "dsh",
-        "https://github.com/deepseek-ai/dsh",
+        "https://www.deepseek.com/harness/",
         Some("openai"),
         true,
         true
@@ -181,7 +181,7 @@ pub const TOOLS: &[Tool] = &[
         "MiniMax Code",
         "MiniMax",
         "mcode",
-        "https://code.minimax.io/",
+        "https://code.minimax.io/docs/cli/quick-start",
         Some("openai"),
         true,
         false
@@ -191,7 +191,7 @@ pub const TOOLS: &[Tool] = &[
         "Kimi Code",
         "Moonshot AI",
         "kimi",
-        "https://code.kimi.com/",
+        "https://www.kimi.com/code/docs/en/kimi-code-cli/guides/getting-started.html",
         Some("openai"),
         true,
         false
@@ -201,7 +201,7 @@ pub const TOOLS: &[Tool] = &[
         "Antigravity CLI",
         "Google",
         "agy",
-        "https://antigravity.google/cli",
+        "https://antigravity.google/docs/getting-started?tab=cli",
         Some("gemini"),
         false,
         false
@@ -211,7 +211,7 @@ pub const TOOLS: &[Tool] = &[
         "GitHub Copilot CLI",
         "GitHub",
         "copilot",
-        "https://github.com/features/copilot/cli",
+        "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
         Some("openai"),
         true,
         true
@@ -221,7 +221,7 @@ pub const TOOLS: &[Tool] = &[
         "CodeBuddy Code",
         "腾讯",
         "codebuddy",
-        "https://www.codebuddy.ai/cli",
+        "https://www.codebuddy.cn/cli/",
         Some("openai"),
         true,
         true
@@ -232,7 +232,7 @@ pub const TOOLS: &[Tool] = &[
         vendor: "腾讯",
         binary: None,
         desktop: &["WorkBuddy"],
-        url: "https://www.codebuddy.cn/work/",
+        url: "https://www.workbuddy.cn/",
         protocol: Some("openai"),
         catalog: true,
         select_in_tool: true,
