@@ -1,0 +1,139 @@
+@import "tailwindcss";
+
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/space-grotesk";
+@import "@fontsource-variable/jetbrains-mono";
+
+@font-face {
+  font-family: "Geist Pixel";
+  src: url("./assets/fonts/GeistPixel-Circle.woff2") format("woff2");
+  font-display: swap;
+}
+
+/* The same tokens as the dlazy.com public site (web/src/index.css). */
+:root {
+  --ash-100: #fafafa;
+  --ash-200: #f4f4f4;
+  --ash-300: #ebebeb;
+  --ash-400: #e0e0e0;
+  --ash-500: #8f8f8f;
+  --ash-600: #6b6b6b;
+  --ash-700: #4a4a4a;
+  --ash-900: #1f1f1f;
+
+  --primary: #ff5000;
+  --primary-strong: #b53900;
+  --primary-hover: #db4500;
+  --destructive: #dc2626;
+  --success: #2d9d78;
+  --warning: #e6a23c;
+
+  --line: #1f1f201a;
+  --line-light: #1f1f200f;
+  --line-medium: #1f1f2026;
+  --line-strong: #1f1f2038;
+}
+
+@theme inline {
+  --font-sans: "Inter Variable", system-ui, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-display: "Space Grotesk Variable", "Inter Variable", system-ui, "PingFang SC", sans-serif;
+  --font-mono: "JetBrains Mono Variable", "SF Mono", Consolas, monospace;
+  --font-pixel: "Geist Pixel", "JetBrains Mono Variable", monospace;
+
+  --color-ash-100: var(--ash-100);
+  --color-ash-200: var(--ash-200);
+  --color-ash-300: var(--ash-300);
+  --color-ash-400: var(--ash-400);
+  --color-ash-500: var(--ash-500);
+  --color-ash-600: var(--ash-600);
+  --color-ash-700: var(--ash-700);
+  --color-ash-900: var(--ash-900);
+  --color-primary: var(--primary);
+  --color-primary-strong: var(--primary-strong);
+  --color-primary-hover: var(--primary-hover);
+  --color-destructive: var(--destructive);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-line: var(--line);
+  --color-line-light: var(--line-light);
+  --color-line-medium: var(--line-medium);
+  --color-line-strong: var(--line-strong);
+
+  --radius-xs: 0.125rem;
+  --radius-sm: 0.25rem;
+  --radius-md: 0.375rem;
+  --radius-lg: 0.5rem;
+  --radius-xl: 0.625rem;
+  --radius-2xl: 0.75rem;
+  --radius-3xl: 1rem;
+
+  --animate-fade-up: fade-up 0.4s cubic-bezier(0.4, 0, 0.2, 1) both;
+  --animate-pop: pop 0.16s cubic-bezier(0.4, 0, 0.2, 1) both;
+
+  @keyframes fade-up {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes pop {
+    from { opacity: 0; transform: scale(0.98); }
+    to { opacity: 1; transform: scale(1); }
+  }
+}
+
+@layer base {
+  * {
+    @apply border-line-light;
+  }
+  html {
+    overscroll-behavior: none;
+    scrollbar-gutter: stable;
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    @apply bg-ash-200 font-sans text-ash-900 antialiased;
+    font-feature-settings: "cv11", "ss01";
+    cursor: default;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  input,
+  .selectable {
+    cursor: text;
+    -webkit-user-select: text;
+    user-select: text;
+  }
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--primary) 22%, transparent);
+  }
+}
+
+@layer components {
+  .eyebrow {
+    @apply font-mono text-xs font-medium uppercase tracking-[0.14em] text-primary;
+  }
+  .label {
+    @apply text-[11px] font-semibold uppercase tracking-[0.2em] text-ash-500;
+  }
+  /* The hairline grid of the public site, fading out below the page heading. */
+  .hero-grid {
+    background-image: linear-gradient(var(--line-light) 1px, transparent 1px), linear-gradient(90deg, var(--line-light) 1px, transparent 1px);
+    background-size: 32px 32px;
+    mask-image: linear-gradient(to bottom, #000, transparent);
+  }
+  .scrollbar-thin {
+    scrollbar-width: thin;
+    scrollbar-color: var(--ash-400) transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

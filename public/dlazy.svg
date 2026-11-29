@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>dlazy D plus lazy curve logo</title>
+  <rect width="32" height="32" rx="8" fill="#ff5000"/>
+  <path d="M7 8h4v12h5v4H7z" fill="#fff"/>
+  <path d="M16 18.5c1.8-2.7 4-2.7 6 0s4.2 2.7 6 0" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
+</svg>

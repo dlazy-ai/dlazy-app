@@ -1,0 +1,120 @@
+name: Desktop installers
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macOS universal
+            os: macos-15
+            target: universal-apple-darwin
+            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
+            bundles: dmg
+            asset-dirs: dmg
+          - platform: Windows x64
+            os: windows-2025
+            target: x86_64-pc-windows-msvc
+            rust-targets: x86_64-pc-windows-msvc
+            bundles: nsis,msi
+            asset-dirs: nsis msi
+          - platform: Linux x64
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            rust-targets: x86_64-unknown-linux-gnu
+            bundles: deb,appimage
+            asset-dirs: deb appimage
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Verify release version
+        if: github.ref_type == 'tag'
+        run: node scripts/check-release-version.mjs "$GITHUB_REF_NAME"
+        shell: bash
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-targets }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: ${{ matrix.target }}
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf
+      - run: pnpm install --frozen-lockfile
+      - name: Build installers
+        run: pnpm exec tauri build --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} -- --locked
+      - name: Collect installers
+        shell: bash
+        env:
+          BUNDLE_ROOT: src-tauri/target/${{ matrix.target }}/release/bundle
+          ASSET_DIRS: ${{ matrix.asset-dirs }}
+        run: |
+          shopt -s nullglob
+          mkdir -p artifacts
+          for directory in $ASSET_DIRS; do
+            files=("$BUNDLE_ROOT/$directory/"*.{dmg,exe,msi,deb,AppImage})
+            if ((${#files[@]} == 0)); then
+              echo "::error::No installer generated in $BUNDLE_ROOT/$directory"
+              exit 1
+            fi
+            cp "${files[@]}" artifacts/
+          done
+      - uses: actions/upload-artifact@v6
+        with:
+          name: dlazy-${{ matrix.target }}
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Draft GitHub Release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: dlazy-*
+          path: installers
+          merge-multiple: true
+      - name: Attach installers to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if gh release view "$tag" --json isDraft --jq '.isDraft' > release-status; then
+            if [[ $(cat release-status) != true ]]; then
+              echo "::error::Release $tag is already published"
+              exit 1
+            fi
+            gh release upload "$tag" installers/* --clobber
+          else
+            gh release create "$tag" installers/* --verify-tag --draft --title "dlazy $tag" --generate-notes
+          fi
