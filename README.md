@@ -100,7 +100,16 @@ pnpm dev
 
 1. 在 `main` 上同步并提交 `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 和 `src-tauri/Cargo.lock` 中的应用版本。
 2. 在发布机登录 GitHub CLI，使用可触发 Asale Actions 并上传 dlazy Release 的账号。运行 `pnpm release`，脚本会校验版本并推送 `main` 和 `vX.Y.Z` 标签。
-3. 脚本会等待两边构建完成，将安装包收集到 dlazy 的发布草稿。本仓库的 `Desktop installers` 工作流构建 Windows 和 Linux 安装包。`asale-ai/asale` 的 `Sign dlazy macOS` 工作流从指定标签和提交构建通用 DMG，使用 Developer ID 签名、完成 Apple 公证并验证 Gatekeeper。
+3. 脚本会等待两边构建完成，将安装包收集到 dlazy 的发布草稿。本仓库的 `Desktop installers` 工作流构建 Linux 安装包，并使用 Azure Artifact Signing 签署 Windows 安装包。`asale-ai/asale` 的 `Sign dlazy macOS` 工作流从指定标签和提交构建通用 DMG，使用 Developer ID 签名、完成 Apple 公证并验证 Gatekeeper。
 4. 实机验证后发布正式 Release，已安装的桌面版才会收到更新。草稿和预发布版均不参与更新检查。
 
 标签已推送但流程中断时，运行 `bash scripts/finish-release.sh vX.Y.Z` 继续。要复用已成功的 macOS 构建，可运行 `bash scripts/finish-release.sh vX.Y.Z ASALE_RUN_ID`。两个命令都只更新草稿。
+
+在首次签名之前，到 `dlazy-ai/dlazy-app` 的 GitHub Actions 设置中添加以下配置。
+
+| GitHub 配置 | 名称 |
+| --- | --- |
+| Secrets | `AZURE_CLIENT_ID`、`AZURE_CLIENT_SECRET`、`AZURE_TENANT_ID` |
+| Variables | `AZURE_ARTIFACT_SIGNING_ENDPOINT`、`AZURE_ARTIFACT_SIGNING_ACCOUNT`、`AZURE_ARTIFACT_SIGNING_CERTIFICATE_PROFILE` |
+
+Azure 应用的服务主体需在对应的公开信任证书配置文件上拥有 Artifact Signing Certificate Profile Signer 角色。CI 会在签名配置缺失、任一安装包签名无效或缺少时间戳时停止。安装依赖后，可在本地 Windows 上运行 `pwsh scripts/package-windows.ps1 -NoSign` 试打包。
