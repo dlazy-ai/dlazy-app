@@ -38,9 +38,8 @@ done
 gh run watch "$sign_run" -R "$signer" --exit-status --interval 20
 gh run watch "$build_run" -R "$repo" --exit-status --interval 20
 gh run download "$sign_run" -R "$signer" -n "signed-dlazy-$tag-$commit" -D "$assets"
-for target in x86_64-pc-windows-msvc x86_64-unknown-linux-gnu; do
-  gh run download "$build_run" -R "$repo" -n "dlazy-$target" -D "$assets"
-done
+gh run download "$sign_run" -R "$signer" -n "signed-dlazy-windows-$tag-$commit" -D "$assets"
+gh run download "$build_run" -R "$repo" -n dlazy-x86_64-unknown-linux-gnu -D "$assets"
 files=("$assets/dlazy_${version}_universal.dmg" "$assets/dlazy_${version}_x64-setup.exe" "$assets/dlazy_${version}_x64_en-US.msi" "$assets/dlazy_${version}_amd64.deb" "$assets/dlazy_${version}_amd64.AppImage")
 for file in "${files[@]}"; do [[ -s "$file" ]] || { echo "Missing $file" >&2; exit 1; }; done
 require_draft

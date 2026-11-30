@@ -14,25 +14,9 @@ concurrency:
 
 jobs:
   build:
-    name: ${{ matrix.platform }}
-    runs-on: ${{ matrix.os }}
+    name: Linux x64
+    runs-on: ubuntu-22.04
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: Windows x64
-            os: windows-2025
-            target: x86_64-pc-windows-msvc
-            rust-targets: x86_64-pc-windows-msvc
-            bundles: nsis,msi
-            asset-dirs: nsis msi
-          - platform: Linux x64
-            os: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-            rust-targets: x86_64-unknown-linux-gnu
-            bundles: deb,appimage
-            asset-dirs: deb appimage
     steps:
       - uses: actions/checkout@v5
         with:
@@ -48,71 +32,37 @@ jobs:
         shell: bash
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.rust-targets }}
+          targets: x86_64-unknown-linux-gnu
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-          key: ${{ matrix.target }}
+          key: x86_64-unknown-linux-gnu
       - name: Install Linux build dependencies
-        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf
       - run: pnpm install --frozen-lockfile
       - name: Build installers
-        if: runner.os != 'Windows'
-        run: pnpm exec tauri build --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} -- --locked
-      - uses: actions/setup-dotnet@v5
-        if: runner.os == 'Windows'
-        with:
-          dotnet-version: '8.0.x'
-      - name: Install Windows signing tool
-        if: runner.os == 'Windows'
-        run: cargo install artifact-signing-cli --version 0.11.0 --locked
-      - name: Build and sign Windows installers
-        if: runner.os == 'Windows'
-        shell: pwsh
-        env:
-          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          AZURE_ARTIFACT_SIGNING_ENDPOINT: ${{ vars.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
-          AZURE_ARTIFACT_SIGNING_ACCOUNT: ${{ vars.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
-          AZURE_ARTIFACT_SIGNING_CERTIFICATE_PROFILE: ${{ vars.AZURE_ARTIFACT_SIGNING_CERTIFICATE_PROFILE }}
-        run: ./scripts/package-windows.ps1 -Target '${{ matrix.target }}' -Bundles '${{ matrix.bundles }}'
+        run: pnpm exec tauri build --ci --target x86_64-unknown-linux-gnu --bundles deb,appimage -- --locked
       - name: Collect installers
         shell: bash
         env:
-          BUNDLE_ROOT: src-tauri/target/${{ matrix.target }}/release/bundle
-          ASSET_DIRS: ${{ matrix.asset-dirs }}
+          BUNDLE_ROOT: src-tauri/target/x86_64-unknown-linux-gnu/release/bundle
+          ASSET_DIRS: deb appimage
         run: |
           shopt -s nullglob
           mkdir -p artifacts
           for directory in $ASSET_DIRS; do
-            files=("$BUNDLE_ROOT/$directory/"*.{dmg,exe,msi,deb,AppImage})
+            files=("$BUNDLE_ROOT/$directory/"*.{deb,AppImage})
             if ((${#files[@]} == 0)); then
               echo "::error::No installer generated in $BUNDLE_ROOT/$directory"
               exit 1
             fi
             cp "${files[@]}" artifacts/
           done
-      - name: Verify Windows installer signatures
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $exe = @(Get-ChildItem artifacts -File -Filter '*-setup.exe')
-          $msi = @(Get-ChildItem artifacts -File -Filter '*.msi')
-          if (!$exe -or !$msi) { throw 'Expected both NSIS and MSI installers' }
-          foreach ($installer in ($exe + $msi)) {
-            $signature = Get-AuthenticodeSignature -LiteralPath $installer.FullName
-            if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate) {
-              throw "Expected a valid timestamped signature for $($installer.Name). Status $($signature.Status) $($signature.StatusMessage)"
-            }
-            Write-Host "$($installer.Name) signed by $($signature.SignerCertificate.Subject)"
-          }
       - uses: actions/upload-artifact@v6
         with:
-          name: dlazy-${{ matrix.target }}
+          name: dlazy-x86_64-unknown-linux-gnu
           path: artifacts/
           if-no-files-found: error
           retention-days: 14
