@@ -19,7 +19,10 @@ use settings::Settings;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Manager, State, WindowEvent};
@@ -40,6 +43,7 @@ struct Desktop {
     session: Mutex<Option<String>>,
     settings: Mutex<Settings>,
     operations: tokio::sync::Mutex<()>,
+    restart: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 impl Desktop {
@@ -80,6 +84,7 @@ impl Desktop {
             login: Default::default(),
             session: Mutex::new(saved),
             operations: Default::default(),
+            restart: Default::default(),
         })
     }
 
@@ -552,7 +557,7 @@ async fn list_tools(state: State<'_, Desktop>) -> Reply<Vec<ToolStatus>> {
                     desktop: match program {
                         Some(tools::Program::App(_)) => true,
                         Some(tools::Program::Cli(_)) => false,
-                        None => tool.binary.is_none(),
+                        None => !tool.desktop.is_empty(),
                     },
                     installed: program.is_some(),
                     applied,
@@ -593,7 +598,7 @@ async fn running_tools(state: State<'_, Desktop>) -> Reply<HashMap<&'static str,
 /// Closes the running tool and starts it again. Returns whether the running copy was closed;
 /// command-line tools are opened in a new terminal next to the old one.
 #[tauri::command]
-async fn restart_tool(state: State<'_, Desktop>, tool_id: String) -> Reply<bool> {
+async fn restart_tool(state: State<'_, Desktop>, tool_id: String) -> Reply<Option<bool>> {
     let tool = tools::find(&tool_id).map_err(message)?;
     let (home, dir) = (state.home.clone(), state.dir.clone());
     if tool.config() == "codex" {
@@ -605,11 +610,40 @@ async fn restart_tool(state: State<'_, Desktop>, tool_id: String) -> Reply<bool>
             adapters::sync_codex_login(&home, &dir).map_err(message)?;
         }
     }
-    blocking(move || {
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let mut active = state
+            .restart
+            .lock()
+            .map_err(|_| "无法读取重启状态".to_owned())?;
+        if active.is_some() {
+            return Err("已有重启操作正在进行".into());
+        }
+        *active = Some(cancel.clone());
+    }
+    let result = blocking(move || {
         let env_file = launch_env(&home, &dir, tool);
-        tools::restart(tool, &home, &dir, env_file.as_deref())
+        tools::restart(tool, &home, &dir, env_file.as_deref(), &cancel)
     })
-    .await
+    .await;
+    *state
+        .restart
+        .lock()
+        .map_err(|_| "无法读取重启状态".to_owned())? = None;
+    result
+}
+
+#[tauri::command]
+fn cancel_restart(state: State<'_, Desktop>) -> Reply<()> {
+    if let Some(cancel) = state
+        .restart
+        .lock()
+        .map_err(|_| "无法读取重启状态".to_owned())?
+        .as_ref()
+    {
+        cancel.store(true, Ordering::Release);
+    }
+    Ok(())
 }
 
 /// The file a connected terminal tool's environment is read from when it starts.
@@ -626,7 +660,11 @@ fn launch_env(home: &Path, dir: &Path, tool: tools::Tool) -> Option<PathBuf> {
 }
 
 fn page_url(base: &str, page: &str, locale: &str) -> Reply<String> {
-    let locale = if settings::supported_locale(locale) { locale } else { "en" };
+    let locale = if settings::supported_locale(locale) {
+        locale
+    } else {
+        "en"
+    };
     Ok(match page {
         "manage" => format!("{base}/manage/api-keys"),
         "home" => format!("{base}/{locale}"),
@@ -1016,6 +1054,7 @@ fn main() {
             launch_tool,
             running_tools,
             restart_tool,
+            cancel_restart,
             open_page,
             activity,
             get_settings,
@@ -1081,7 +1120,10 @@ mod tests {
             page_url(base, "download", "ja").unwrap(),
             format!("{base}/ja/desktop")
         );
-        assert_eq!(page_url(base, "home", "system").unwrap(), format!("{base}/en"));
+        assert_eq!(
+            page_url(base, "home", "system").unwrap(),
+            format!("{base}/en")
+        );
         assert_eq!(
             page_url(base, "manage", "fr").unwrap(),
             format!("{base}/manage/api-keys")

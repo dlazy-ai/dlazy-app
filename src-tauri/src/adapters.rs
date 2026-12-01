@@ -661,11 +661,22 @@ impl Plan<'_> {
                 let folder = if tool.id == "codebuddy" {
                     dir(home, "CODEBUDDY_CONFIG_DIR", ".codebuddy")
                 } else {
-                    dir(home, "WORKBUDDY_CONFIG_DIR", ".workbuddy")
+                    let fallback = env::var("WORKBUDDY_DATA_FOLDER_NAME")
+                        .ok()
+                        .filter(|name| !name.trim().is_empty())
+                        .unwrap_or_else(|| ".workbuddy".into());
+                    let codebuddy = dir(home, "CODEBUDDY_CONFIG_DIR", &fallback);
+                    env::var("WORKBUDDY_CONFIG_DIR")
+                        .ok()
+                        .filter(|path| !path.trim().is_empty())
+                        .map(PathBuf::from)
+                        .unwrap_or(codebuddy)
                 };
                 Ok(vec![edit(folder.join("models.json"), |raw| {
                     let mut root = parse(raw, false)?;
-                    // Older versions stored a bare list of models.
+                    // WorkBuddy saves a bare model list in its desktop settings. Preserve
+                    // that form and keep any existing object-form settings and whitelist.
+                    let bare = tool.id == "workbuddy" && (raw.trim().is_empty() || root.is_array());
                     if root.is_array() {
                         root = json!({ "models": root });
                     }
@@ -674,7 +685,7 @@ impl Plan<'_> {
                             &mut root,
                             "models",
                             "id",
-                            json!({ "id": m.id, "name": m.name(), "vendor": "dlazy", "url": format!("{openai}/chat/completions"), "apiKey": key, "maxInputTokens": m.context(), "maxOutputTokens": m.output(), "supportsToolCall": true }),
+                            json!({ "id": m.id, "name": m.name(), "vendor": if tool.id == "workbuddy" { "user" } else { "dlazy" }, "url": format!("{openai}/chat/completions"), "apiKey": key, "maxInputTokens": m.context(), "maxOutputTokens": m.output(), "supportsToolCall": true }),
                         )?;
                     }
                     // A filled list is a whitelist: models missing from it stay hidden.
@@ -689,7 +700,11 @@ impl Plan<'_> {
                             }
                         }
                     }
-                    print(&root, false)
+                    if bare {
+                        print(&root["models"], false)
+                    } else {
+                        print(&root, false)
+                    }
                 })?])
             }
             "zcode" => Ok(vec![data(
@@ -1298,13 +1313,21 @@ mod tests {
             }
             .changes()?;
             let after: Value = serde_json::from_str(&changes[0].2)?;
-            let ids: Vec<_> = after["models"]
+            let list = if tool == "workbuddy" {
+                &after
+            } else {
+                &after["models"]
+            };
+            let ids: Vec<_> = list
                 .as_array()
                 .unwrap()
                 .iter()
                 .map(|row| row["id"].as_str().unwrap())
                 .collect();
             assert_eq!(ids, ["mine", "anthropic/claude-sonnet-fixture"], "{tool}");
+            if tool == "workbuddy" {
+                assert_eq!(list[1]["vendor"], "user");
+            }
             if tool == "codebuddy" {
                 assert_eq!(
                     after["availableModels"],

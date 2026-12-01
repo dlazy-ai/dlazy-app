@@ -26,7 +26,6 @@ const RECIPES: Record<string, Recipe> = {
   grokbuild: { unix: "curl -fsSL https://x.ai/cli/install.sh | bash", windows: "irm https://x.ai/cli/install.ps1 | iex" },
   pi: { unix: "npm install -g --ignore-scripts @earendil-works/pi-coding-agent", needs: ["需要 Node.js 22.19 或更高版本", "Needs Node.js 22.19 or later"] },
   omp: { unix: "curl -fsSL https://omp.sh/install | sh", windows: "irm https://omp.sh/install.ps1 | iex" },
-  dsh: { unix: "npm install -g @deepseek-ai/dsh", needs: NODE },
   mcode: { unix: "curl -fsSL https://filecdn.minimax.chat/public/install.sh | bash", windows: "irm https://filecdn.minimax.chat/public/install.ps1 | iex" },
   kimi: { unix: "curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash", windows: "irm https://code.kimi.com/kimi-code/install.ps1 | iex" },
   agy: { unix: "curl -fsSL https://antigravity.google/cli/install.sh | bash", windows: "irm https://antigravity.google/cli/install.ps1 | iex" },

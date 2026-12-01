@@ -290,7 +290,12 @@ function App() {
   }
   function restart(tool: Tool) {
     void run(`restart:${tool.id}`, async () => {
-      const closed = await rpc<boolean>("restart_tool", { toolId: tool.id });
+      const closed = await rpc<boolean | null>("restart_tool", { toolId: tool.id });
+      if (closed === null) {
+        setNotice({ message: t("已停止重启。", "Restart canceled."), error: false });
+        void refreshRunning();
+        return;
+      }
       setChanged(({ [tool.id]: _, ...rest }) => rest);
       setNotice({
         message: closed
@@ -298,7 +303,7 @@ function App() {
           : t.format("已在新的终端窗口打开 {0}。之前打开的 {1} 还在用旧配置，可以退出它。", "{0} opened in a new terminal window. The {1} you had open still uses the old configuration, so you can quit it.", tool.name, tool.name),
         error: false,
       });
-      await refreshRunning();
+      void refreshRunning();
     });
   }
   function act(tool: Tool, action: Action) {
@@ -464,6 +469,12 @@ function App() {
       </header>
 
       <main className="relative mx-auto max-w-[1080px] px-6 pb-20 pt-10">
+        {busy.startsWith("restart:") && (
+          <div role="status" className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-line-light p-3 text-sm">
+            {t("正在重启工具…", "Restarting tool…")}
+            <Button onClick={() => void rpc("cancel_restart").catch(report)}>{t("停止重启", "Cancel restart")}</Button>
+          </div>
+        )}
         {view === "settings" ? (
           <Settings page={page} report={report} />
         ) : view === "tools" ? (

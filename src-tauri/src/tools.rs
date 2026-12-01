@@ -166,16 +166,18 @@ pub const TOOLS: &[Tool] = &[
         true,
         true
     ),
-    cli!(
-        "dsh",
-        "DeepSeek Harness",
-        "DeepSeek",
-        "dsh",
-        "https://www.deepseek.com/harness/",
-        Some("openai"),
-        true,
-        true
-    ),
+    Tool {
+        id: "dsh",
+        name: "DeepSeek Harness",
+        vendor: "DeepSeek",
+        binary: Some("dsh"),
+        desktop: &["DeepSeek Harness"],
+        url: "https://www.deepseek.com/harness/",
+        protocol: Some("openai"),
+        catalog: true,
+        select_in_tool: true,
+        shares: None,
+    },
     cli!(
         "mcode",
         "MiniMax Code",
@@ -458,6 +460,56 @@ pub enum Program {
     Cli(PathBuf),
 }
 
+#[cfg(windows)]
+fn registered_app(filename: &str) -> Option<PathBuf> {
+    use winreg::{enums::*, RegKey};
+
+    for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        let hive = RegKey::predef(hive);
+        for prefix in ["Software", r"Software\WOW6432Node"] {
+            let Ok(uninstall) = hive.open_subkey(format!(
+                r"{prefix}\Microsoft\Windows\CurrentVersion\Uninstall"
+            )) else {
+                continue;
+            };
+            for key in uninstall.enum_keys().filter_map(Result::ok) {
+                let Ok(entry) = uninstall.open_subkey(key) else {
+                    continue;
+                };
+                let icon: String = entry.get_value("DisplayIcon").unwrap_or_default();
+                let icon_path = PathBuf::from(
+                    icon.rsplit_once(',')
+                        .filter(|(_, index)| index.trim().parse::<i32>().is_ok())
+                        .map_or(icon.as_str(), |(path, _)| path)
+                        .trim()
+                        .trim_matches('"'),
+                );
+                if icon_path.is_absolute()
+                    && icon_path
+                        .file_name()
+                        .is_some_and(|file| file.eq_ignore_ascii_case(filename))
+                    && executable(&icon_path)
+                {
+                    return Some(icon_path);
+                }
+                let folder: String = entry.get_value("InstallLocation").unwrap_or_default();
+                let folder = PathBuf::from(folder.trim().trim_matches('"'));
+                if folder.is_absolute()
+                    && icon_path
+                        .file_name()
+                        .is_none_or(|file| file.eq_ignore_ascii_case(filename))
+                {
+                    let path = folder.join(filename);
+                    if executable(&path) {
+                        return Some(path);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 fn desktop_app(tool: Tool, home: &Path) -> Option<PathBuf> {
     tool.desktop.iter().find_map(|name| {
         if cfg!(target_os = "macos") {
@@ -490,7 +542,14 @@ fn desktop_app(tool: Tool, home: &Path) -> Option<PathBuf> {
                 })
                 .collect();
             found.retain(|path| executable(path));
-            found.into_iter().next()
+            found.into_iter().next().or_else(|| {
+                #[cfg(windows)]
+                {
+                    registered_app(&format!("{name}.exe"))
+                }
+                #[cfg(not(windows))]
+                None
+            })
         } else {
             let command = name.to_lowercase();
             // `claude` and `codex` on Linux are the command-line tools, not the desktop apps.
@@ -952,26 +1011,58 @@ fn processes() -> Vec<Process> {
 
 #[cfg(windows)]
 fn processes() -> Vec<Process> {
-    use std::os::windows::process::CommandExt;
-    let script = "Get-Process | Where-Object Path | ForEach-Object { '{0}|{1}|{2}' -f $_.Id, [int]((Get-Date) - $_.StartTime).TotalSeconds, $_.Path }";
-    let Ok(out) = Command::new("powershell")
+    windows_processes(|| false).unwrap_or_default()
+}
+
+#[cfg(windows)]
+fn windows_processes(cancelled: impl Fn() -> bool) -> Option<Vec<Process>> {
+    use std::{
+        io::Read,
+        os::windows::process::CommandExt,
+        process::Stdio,
+        time::{Duration, Instant},
+    };
+    let script = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Process | Where-Object Path | ForEach-Object { '{0}|{1}|{2}' -f $_.Id, [int]((Get-Date) - $_.StartTime).TotalSeconds, $_.Path }";
+    let Ok(mut child) = Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .creation_flags(0x0800_0000)
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
     else {
-        return Vec::new();
+        return None;
     };
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.trim().splitn(3, '|');
-            Some(Process {
-                pid: fields.next()?.parse().ok()?,
-                age: fields.next()?.parse().ok()?,
-                command: fields.next()?.to_owned(),
+    let mut output = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        output.read_to_end(&mut bytes).map(|_| bytes)
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !reader.is_finished() {
+        if cancelled() || Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    if !child.wait().ok()?.success() {
+        return None;
+    }
+    let bytes = reader.join().ok()?.ok()?;
+    Some(
+        String::from_utf8_lossy(&bytes)
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.trim().splitn(3, '|');
+                Some(Process {
+                    pid: fields.next()?.parse().ok()?,
+                    age: fields.next()?.parse().ok()?,
+                    command: fields.next()?.to_owned(),
+                })
             })
-        })
-        .collect()
+            .collect(),
+    )
 }
 
 /// `command` runs `path`: it starts with it, followed by its arguments if any.
@@ -990,6 +1081,8 @@ fn belongs(program: &Program, command: &str) -> bool {
             if cfg!(target_os = "macos") {
                 // The app itself, not its helpers in Contents/Frameworks.
                 command.starts_with(&format!("{app}/Contents/MacOS/"))
+            } else if cfg!(windows) {
+                command.eq_ignore_ascii_case(&app)
             } else {
                 runs(command, &app)
             }
@@ -1043,24 +1136,48 @@ pub fn running(home: &Path) -> HashMap<&'static str, u64> {
 /// Quits a running desktop app and opens it again, so it reads its new configuration. A
 /// command-line tool is opened in a new terminal instead: closing the user's own terminal
 /// sessions could lose their work. Returns whether the earlier copy was closed.
-pub fn restart(tool: Tool, home: &Path, app_dir: &Path, env_file: Option<&Path>) -> Result<bool> {
+pub fn restart(
+    tool: Tool,
+    home: &Path,
+    app_dir: &Path,
+    env_file: Option<&Path>,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Option<bool>> {
+    use std::sync::atomic::Ordering;
+    let cancelled = || cancel.load(Ordering::Acquire);
+    if cancelled() {
+        return Ok(None);
+    }
     let paths = search_path(home);
     let program = locate(tool, home, &paths).context("没有找到工具，请安装后重新检测")?;
+    if cancelled() {
+        return Ok(None);
+    }
     let Program::App(app) = &program else {
         launch(tool, home, app_dir, env_file)?;
-        return Ok(false);
+        return Ok(Some(false));
     };
     let alive = || {
-        processes()
-            .into_iter()
-            .filter(|process| belongs(&program, &process.command))
-            .map(|process| process.pid)
-            .collect::<Vec<_>>()
+        #[cfg(windows)]
+        let running = windows_processes(cancelled);
+        #[cfg(not(windows))]
+        let running = Some(processes());
+        running.map(|running| {
+            running
+                .into_iter()
+                .filter(|process| belongs(&program, &process.command))
+                .map(|process| process.pid)
+                .collect::<Vec<_>>()
+        })
     };
     let pids = alive();
+    if cancelled() {
+        return Ok(None);
+    }
+    let pids = pids.context("无法读取正在运行的工具进程")?;
     if !pids.is_empty() {
         #[cfg(target_os = "macos")]
-        {
+        let mut quit = {
             // Asking the app to quit lets it save its state, as choosing Quit would.
             let script = format!(
                 "tell application \"{}\" to quit",
@@ -1068,26 +1185,63 @@ pub fn restart(tool: Tool, home: &Path, app_dir: &Path, env_file: Option<&Path>)
                     .replace('\\', "\\\\")
                     .replace('"', "\\\"")
             );
-            Command::new("/usr/bin/osascript")
-                .args(["-e", &script])
-                .output()?;
-        }
+            Some(
+                Command::new("/usr/bin/osascript")
+                    .args(["-e", &script])
+                    .spawn()?,
+            )
+        };
         #[cfg(all(unix, not(target_os = "macos")))]
         for pid in &pids {
-            Command::new("kill").arg(pid.to_string()).output()?;
+            if !Command::new("kill")
+                .arg(pid.to_string())
+                .status()?
+                .success()
+            {
+                anyhow::bail!("无法退出 {}，请手动退出后再启动", tool.name);
+            }
         }
         #[cfg(windows)]
-        {
+        let mut quit = {
             use std::os::windows::process::CommandExt;
             let mut command = Command::new("taskkill");
             for pid in &pids {
                 command.arg("/PID").arg(pid.to_string());
             }
-            command.creation_flags(0x0800_0000).output()?;
-        }
+            Some(command.creation_flags(0x0800_0000).spawn()?)
+        };
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-        while !alive().is_empty() {
+        loop {
+            if cancelled() {
+                #[cfg(any(windows, target_os = "macos"))]
+                if let Some(mut child) = quit.take() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+                return Ok(None);
+            }
+            let running = alive();
+            if cancelled() {
+                continue;
+            }
+            if running.context("无法读取正在运行的工具进程")?.is_empty() {
+                break;
+            }
+            #[cfg(any(windows, target_os = "macos"))]
+            if let Some(child) = quit.as_mut() {
+                if let Some(status) = child.try_wait()? {
+                    quit = None;
+                    if !status.success() {
+                        anyhow::bail!("无法退出 {}，请手动退出后再启动", tool.name);
+                    }
+                }
+            }
             if std::time::Instant::now() > deadline {
+                #[cfg(any(windows, target_os = "macos"))]
+                if let Some(mut child) = quit.take() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
                 anyhow::bail!(
                     "{} 没有退出，可能有未保存的内容。请先手动退出，再点启动",
                     tool.name
@@ -1096,8 +1250,11 @@ pub fn restart(tool: Tool, home: &Path, app_dir: &Path, env_file: Option<&Path>)
             std::thread::sleep(std::time::Duration::from_millis(300));
         }
     }
+    if cancelled() {
+        return Ok(None);
+    }
     launch(tool, home, app_dir, env_file)?;
-    Ok(!pids.is_empty())
+    Ok(Some(!pids.is_empty()))
 }
 
 #[cfg(test)]
