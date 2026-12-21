@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod adapters;
+mod fields;
 mod files;
 mod library;
 mod sessions;
@@ -401,6 +402,7 @@ async fn apply_tool(
     org_id: Uuid,
     model: Option<String>,
     replace: bool,
+    mcp: Option<bool>,
 ) -> Reply<()> {
     let _op = state.operations.lock().await;
     let tool = tools::find(&tool_id).map_err(message)?;
@@ -480,7 +482,16 @@ async fn apply_tool(
         Some(previous) => previous.replace(&journal, write),
         None => write(),
     }
-    .map_err(message)
+    .map_err(message)?;
+    // dlazy's MCP server (web search, web pages, pictures) is the user's choice.
+    library::dlazy_mcp(
+        &state.home,
+        &state.dir,
+        tool.config(),
+        &state.base,
+        mcp.unwrap_or(false).then_some(secret),
+    )
+    .map_err(|e| format!("已接入，但 dLazy MCP 未能写入：{}", message(e)))
 }
 
 fn lock_config(dir: &std::path::Path) -> Result<std::fs::File> {
@@ -500,11 +511,13 @@ fn lock_config(dir: &std::path::Path) -> Result<std::fs::File> {
 async fn restore_tool(state: State<'_, Desktop>, tool_id: String, force: bool) -> Reply<()> {
     let _op = state.operations.lock().await;
     let _file_lock = lock_config(&state.dir).map_err(message)?;
-    let path = journal(&state.dir, tools::find(&tool_id).map_err(message)?);
+    let tool = tools::find(&tool_id).map_err(message)?;
+    let path = journal(&state.dir, tool);
     let Some(backup) = files::Backup::load(&path).map_err(message)? else {
         return Ok(());
     };
-    backup.restore(&path, force).map_err(message)
+    backup.restore(&path, force).map_err(message)?;
+    library::dlazy_mcp(&state.home, &state.dir, tool.config(), &state.base, None).map_err(message)
 }
 
 #[derive(Serialize)]
@@ -522,6 +535,8 @@ struct ToolStatus {
     installed: bool,
     applied: Option<Applied>,
     config_error: Option<String>,
+    /// dlazy's MCP server can be added alongside the connection.
+    mcp: bool,
 }
 
 #[tauri::command]
@@ -536,7 +551,11 @@ async fn list_tools(state: State<'_, Desktop>) -> Reply<Vec<ToolStatus>> {
             .map(|tool| {
                 let info = files::Backup::load(&journal(&dir, tool)).and_then(|backup| {
                     backup
-                        .map(|b| {
+                        .map(|mut b| {
+                            // Skipped while another config operation holds the lock.
+                            if let Ok(_lock) = lock_config(&dir) {
+                                b.remember(&journal(&dir, tool))?;
+                            }
                             let conflict = b.conflict()?;
                             Ok(Applied {
                                 key_name: b.key_name,
@@ -562,6 +581,7 @@ async fn list_tools(state: State<'_, Desktop>) -> Reply<Vec<ToolStatus>> {
                     installed: program.is_some(),
                     applied,
                     config_error,
+                    mcp: library::dlazy_mcp_target(tool.config()).is_some(),
                 }
             })
             .collect()

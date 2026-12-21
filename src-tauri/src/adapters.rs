@@ -96,7 +96,7 @@ pub(crate) fn parse(raw: &str, yaml: bool) -> Result<Value> {
 }
 /// Rewrites only the top-level keys that changed, so comments and layout around them stay.
 /// Returns nothing when the file is not a plain block mapping; the caller then prints it whole.
-fn splice_yaml(raw: &str, before: &Value, after: &Value) -> Option<String> {
+pub(crate) fn splice_yaml(raw: &str, before: &Value, after: &Value) -> Option<String> {
     let (old, new) = (before.as_object()?, after.as_object()?);
     let lines: Vec<&str> = raw.split_inclusive('\n').collect();
     let mut starts = Vec::new();
@@ -202,7 +202,7 @@ fn toml(path: PathBuf, transform: impl FnOnce(&mut Table) -> Result<()>) -> Resu
     })
 }
 /// Sets `updates` and drops `removed` in a dotenv file, keeping every other line.
-fn dotenv(raw: &str, updates: &[(&str, &str)], removed: &[&str]) -> String {
+pub(crate) fn dotenv(raw: &str, updates: &[(&str, &str)], removed: &[&str]) -> String {
     let mut kept: Vec<_> = raw
         .lines()
         .filter(|line| {

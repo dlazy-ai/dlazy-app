@@ -45,22 +45,56 @@ pub struct SavedFile {
     path: PathBuf,
     before: Option<String>,
     applied: String,
+    /// The text dLazy wrote, so its settings can be read back by meaning. Records from older
+    /// versions only kept `applied`, the hash of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
     #[cfg(unix)]
     mode: Option<u32>,
 }
 
+impl SavedFile {
+    /// What the file becomes once dLazy's settings are taken out, or nothing when they are
+    /// no longer all there. Settings the tool changed itself meanwhile are kept.
+    fn undone(&self, tool: &str) -> Result<Option<Option<String>>> {
+        let current = read(&self.path)?;
+        if current == self.before || current.as_deref().map(hash).as_deref() == Some(&self.applied) {
+            return Ok(Some(self.before.clone()));
+        }
+        let Some(text) = &self.text else {
+            return Ok(None);
+        };
+        Ok(crate::fields::undo(tool, &self.path, self.before.as_deref(), text, current.as_deref()))
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct Backup {
+    /// The configuration the record covers, read from its file name (`restore-<tool>.json`).
+    #[serde(skip)]
+    tool: String,
     pub key_name: String,
     pub team_name: String,
     pub model: Option<String>,
     files: Vec<SavedFile>,
 }
 
+fn tool_of(path: &Path) -> String {
+    path.file_stem()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix("restore-"))
+        .unwrap_or_default()
+        .to_owned()
+}
+
 impl Backup {
     pub fn load(path: &Path) -> Result<Option<Self>> {
         read(path)?
-            .map(|raw| serde_json::from_str(&raw).context("本地恢复记录无法读取"))
+            .map(|raw| {
+                let mut backup: Self = serde_json::from_str(&raw).context("本地恢复记录无法读取")?;
+                backup.tool = tool_of(path);
+                Ok(backup)
+            })
             .transpose()
     }
 
@@ -80,6 +114,7 @@ impl Backup {
                 path: target.clone(),
                 before: before.clone(),
                 applied: hash(after),
+                text: Some(after.clone()),
                 #[cfg(unix)]
                 mode: fs::metadata(target).ok().map(|m| {
                     use std::os::unix::fs::PermissionsExt;
@@ -88,6 +123,7 @@ impl Backup {
             });
         }
         let backup = Self {
+            tool: tool_of(path),
             key_name,
             team_name,
             model,
@@ -120,7 +156,7 @@ impl Backup {
             .iter()
             .map(|file| read(&file.path))
             .collect::<Result<Vec<_>>>()?;
-        self.restore(path, false)?;
+        let restored = self.restore_to(path, false)?;
         let Err(error) = next() else {
             return Ok(());
         };
@@ -130,8 +166,8 @@ impl Backup {
                 bail!("新配置未能完全撤回");
             }
             write(path, Some(&serde_json::to_string(self)?))?;
-            for (file, text) in self.files.iter().zip(&applied) {
-                if read(&file.path)? != file.before {
+            for ((file, text), restored) in self.files.iter().zip(&applied).zip(&restored) {
+                if read(&file.path)? != *restored {
                     bail!("配置刚被修改：{}", file.path.display());
                 }
                 if let Some(text) = text {
@@ -146,37 +182,63 @@ impl Backup {
         })
     }
 
+    /// The settings dLazy wrote are no longer all in effect: another program took some out
+    /// or replaced them. Other edits beside them, which tools such as Codex and the ChatGPT
+    /// app make on their own, do not count.
     pub fn conflict(&self) -> Result<bool> {
         for file in &self.files {
-            let current = read(&file.path)?;
-            if current != file.before
-                && current.as_deref().map(hash).as_deref() != Some(&file.applied)
-            {
+            if file.undone(&self.tool)?.is_none() {
                 return Ok(true);
             }
         }
         Ok(false)
     }
 
-    pub fn restore(&self, path: &Path, force: bool) -> Result<()> {
-        if !force && self.conflict()? {
-            bail!("工具配置已在应用后被修改。请保留当前配置，或确认后恢复应用前的版本。");
+    /// Records from older versions kept only a hash of what was written. While the file is
+    /// still exactly that, keep its text too, so later edits by the tool can be told apart.
+    pub fn remember(&mut self, path: &Path) -> Result<()> {
+        let mut changed = false;
+        for file in self.files.iter_mut().filter(|file| file.text.is_none()) {
+            if let Some(current) = read(&file.path)?.filter(|text| hash(text) == file.applied) {
+                file.text = Some(current);
+                changed = true;
+            }
         }
-        for file in self.files.iter().rev() {
-            let current = read(&file.path)?;
-            if current != file.before {
-                if !force && current.as_deref().map(hash).as_deref() != Some(&file.applied) {
-                    bail!("配置刚被修改：{}", file.path.display());
-                }
-                write(&file.path, file.before.as_deref())?;
+        if changed {
+            write(path, Some(&serde_json::to_string(self)?))?;
+        }
+        Ok(())
+    }
+
+    pub fn restore(&self, path: &Path, force: bool) -> Result<()> {
+        self.restore_to(path, force).map(drop)
+    }
+
+    /// Takes dLazy's settings out of every file and returns what each file now holds.
+    /// `force` puts back the files exactly as they were before, whatever changed since.
+    fn restore_to(&self, path: &Path, force: bool) -> Result<Vec<Option<String>>> {
+        let mut targets = Vec::new();
+        for file in &self.files {
+            match force {
+                true => targets.push(file.before.clone()),
+                false => match file.undone(&self.tool)? {
+                    Some(target) => targets.push(target),
+                    None => bail!("工具配置已在应用后被修改。请保留当前配置，或确认后恢复应用前的版本。"),
+                },
+            }
+        }
+        for (file, target) in self.files.iter().zip(&targets).rev() {
+            if read(&file.path)? != *target {
+                write(&file.path, target.as_deref())?;
             }
             #[cfg(unix)]
-            if let Some(mode) = file.mode {
+            if let (Some(mode), Some(_)) = (file.mode, target) {
                 use std::os::unix::fs::PermissionsExt;
                 fs::set_permissions(&file.path, fs::Permissions::from_mode(mode))?;
             }
         }
-        write(path, None)
+        write(path, None)?;
+        Ok(targets)
     }
 }
 
@@ -213,7 +275,11 @@ pub fn amend(
         let mut covered = false;
         for file in backup.files.iter_mut().filter(|file| file.path == target) {
             covered = true;
-            if live.as_deref().map(hash).as_deref() == Some(&file.applied) {
+            if let Some(text) = &file.text {
+                let text = transform(text)?;
+                file.applied = hash(&text);
+                file.text = Some(text);
+            } else if live.as_deref().map(hash).as_deref() == Some(&file.applied) {
                 file.applied = hash(&next);
             }
             match &file.before {

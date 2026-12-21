@@ -20,6 +20,8 @@ export type Tool = {
   installed: boolean;
   config_error: string | null;
   applied: Applied | null;
+  /** dlazy's MCP server (web search, web pages, pictures) can be added with the connection. */
+  mcp: boolean;
 };
 /** The signed-in member's requests in the active team over the last day, and the team balance. */
 export type Activity = { requests: number; failed: number; cost: number; tokens: number; last_at: string | null; last_model: string | null; balance: number | null };

@@ -590,6 +590,71 @@ fn change(home: &Path, app: &Path, tool: &str, name: &str, spec: Option<&Spec>) 
     })
 }
 
+/// The name dlazy's own MCP server (web search, web pages, images) is kept under.
+const DLAZY: &str = "dlazy";
+
+/// The settings `config` (a [`tools::Tool::config`]) keeps MCP servers in, when it has any.
+pub fn dlazy_mcp_target(config: &str) -> Option<&'static str> {
+    AGENTS.iter().copied().find(|agent| *agent == config)
+}
+
+fn dlazy_spec(base: &str, key: &str) -> Spec {
+    Spec {
+        kind: "http".into(),
+        url: format!("{base}/v1/mcp"),
+        headers: BTreeMap::from([("Authorization".to_string(), format!("Bearer {key}"))]),
+        ..Spec::default()
+    }
+}
+
+/// Adds dlazy's MCP server to `raw`. Codex gets a longer call limit, since a picture can
+/// take minutes.
+fn put_dlazy(tool: &str, raw: &str, spec: &Spec) -> Result<String> {
+    let text = put(tool, raw, DLAZY, Some(spec))?;
+    if tool != "codex" {
+        return Ok(text);
+    }
+    let mut doc = document(&text)?;
+    if let Some(entry) = doc
+        .get_mut("mcp_servers")
+        .and_then(|servers| servers.get_mut(DLAZY))
+        .and_then(Item::as_table_mut)
+    {
+        entry.insert("tool_timeout_sec", value(300));
+    }
+    Ok(doc.to_string())
+}
+
+/// Removes dlazy's MCP server from `raw`, but only one that still points at `base`.
+fn drop_dlazy(tool: &str, raw: &str, base: &str) -> Result<String> {
+    let url = format!("{base}/v1/mcp");
+    let ours = servers_in(tool, raw)?
+        .iter()
+        .any(|(name, spec, _)| name == DLAZY && spec.url == url);
+    if ours {
+        put(tool, raw, DLAZY, None)
+    } else {
+        Ok(raw.to_string())
+    }
+}
+
+/// Turns dlazy's MCP server on with `key`, or off when `key` is `None`, in the tool that
+/// reads `config`. Tools without MCP settings are left alone. Restore records covering the
+/// file get the same change, so restoring the connection neither brings it back nor drops it.
+pub fn dlazy_mcp(home: &Path, app: &Path, config: &str, base: &str, key: Option<&str>) -> Result<()> {
+    let Some(tool) = dlazy_mcp_target(config) else {
+        return Ok(());
+    };
+    let path = mcp_file(home, tool)?;
+    match key {
+        Some(key) => {
+            let spec = dlazy_spec(base, key);
+            files::amend(app, &path, true, &|raw| put_dlazy(tool, raw, &spec))
+        }
+        None => files::amend(app, &path, false, &|raw| drop_dlazy(tool, raw, base)),
+    }
+}
+
 fn load_servers(app: &Path) -> Result<Shelf> {
     match files::read(&root(app).join(SERVERS))? {
         Some(raw) => serde_json::from_str(&raw).context("无法读取已保存的 MCP 服务"),
@@ -1059,6 +1124,26 @@ mod tests {
             url: "https://mcp.example.com/v1".into(),
             headers: BTreeMap::from([("Authorization".to_string(), "Bearer x".to_string())]),
             ..Spec::default()
+        }
+    }
+
+    #[test]
+    fn dlazy_server_is_added_and_only_its_own_is_removed() {
+        let base = "https://api.dlazy.com";
+        let spec = dlazy_spec(base, "sk-dl-test");
+        for tool in AGENTS {
+            let raw = put(tool, "", "other", Some(&remote("http"))).unwrap();
+            let added = put_dlazy(tool, &raw, &spec).unwrap();
+            let names: Vec<_> = servers_in(tool, &added).unwrap().into_iter().map(|s| s.0).collect();
+            assert!(names.contains(&"dlazy".to_string()) && names.contains(&"other".to_string()), "{tool}");
+            if tool == "codex" {
+                assert!(added.contains("tool_timeout_sec = 300"));
+            }
+            let removed = drop_dlazy(tool, &added, base).unwrap();
+            let names: Vec<_> = servers_in(tool, &removed).unwrap().into_iter().map(|s| s.0).collect();
+            assert_eq!(names, vec!["other".to_string()], "{tool}");
+            // A server the user pointed somewhere else under the same name stays.
+            assert_eq!(drop_dlazy(tool, &added, "https://elsewhere.example").unwrap(), added);
         }
     }
 

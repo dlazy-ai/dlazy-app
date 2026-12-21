@@ -1,4 +1,4 @@
-import { ArrowUpRight, ChartColumn, Check, Copy, Download, KeyRound, Library as Shelf, LogOut, MessagesSquare, Play, RefreshCw, RotateCcw, Settings as Cog, ShieldCheck, Wrench, Zap } from "lucide-react";
+import { ArrowUpRight, ChartColumn, Check, Copy, KeyRound, Library as Shelf, LogOut, MessagesSquare, Settings as Cog, Wrench } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { rpc, signedOut, usable, type Key, type Session, type Tool } from "./api";
@@ -7,86 +7,20 @@ import { BindDialog, bindable } from "./bind";
 import { Panel } from "./panel";
 import { Logo, ToolIcon } from "./brand";
 import { useT, type T } from "./i18n";
-import { CARD, Loading, PageHead, Figures, ROW, SearchBox, type Host } from "./kit";
+import { CARD, ROW, type Host } from "./kit";
 import { Library } from "./library";
 import { Sessions } from "./sessions";
 import { Settings } from "./settings";
-import { LaunchButton, Toolbox } from "./toolbox";
+import { Toolbox, type Action } from "./toolbox";
 import { useUpdate } from "./updates";
 import { Usage } from "./usage";
-import { Button, Chip, Dialog, IconButton, Menu, Segmented, Select, Toast, cx, type Notice } from "./ui";
+import { Button, Chip, Dialog, Menu, Segmented, Select, Toast, cx, type Notice } from "./ui";
 import "./style.css";
 
-type View = "bind" | "tools" | "chats" | "library" | "usage" | "keys" | "settings";
-type Filter = "all" | "installed" | "applied";
+type View = "tools" | "chats" | "library" | "usage" | "keys" | "settings";
 type Open = { kind: "apply" | "restore"; id: string } | { kind: "bind" } | { kind: "secret"; name: string; value: string };
 
 const role = (id: string, t: T) => ({ owner: t("所有者", "Owner"), admin: t("管理员", "Admin"), member: t("成员", "Member") })[id] ?? id;
-
-type Action = "launch" | "restart" | "download" | "apply" | "restore";
-
-function ToolRow({ tool, peer, stale, busy, act }: { tool: Tool; peer?: Tool; stale: boolean; busy: string; act: (action: Action) => void }) {
-  const t = useT();
-  const applied = tool.applied;
-  const kind = tool.desktop ? t("桌面应用", "Desktop app") : t("命令行工具", "Command-line tool");
-  return (
-    <li className={cx(ROW, "transition-colors hover:bg-black/[0.02]")}>
-      <ToolIcon tool={tool} faded={!tool.installed} />
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
-          <h3 className={cx("truncate font-display text-[15px] font-semibold", !tool.installed && "text-ash-700")}>{tool.name}</h3>
-          {applied && !applied.conflict && (
-            <Chip tone="success">
-              <Check aria-hidden="true" />
-              {t("已接入", "Connected")}
-            </Chip>
-          )}
-          {applied?.conflict && (
-            <Chip tone="warning" title={t("接入后，这个工具的配置又被别的程序改过。", "Another program changed this tool's configuration after it was connected.")}>
-              {t("配置已被外部修改", "Changed elsewhere")}
-            </Chip>
-          )}
-          {tool.config_error && (
-            <Chip tone="danger" title={t.say(tool.config_error)}>
-              {t("恢复记录异常", "Restore record unreadable")}
-            </Chip>
-          )}
-        </div>
-        <p className="mt-0.5 truncate text-[13px] text-ash-600">
-          {[...(applied ? [t.displayName(applied.team_name), applied.key_name, applied.model ?? t("默认模型", "Default model")] : [t.displayName(tool.vendor), kind]), tool.shares && peer && t.format("与 {0} 共用配置", "Shares {0}'s configuration", peer.name)].filter(Boolean).join(" · ")}
-        </p>
-      </div>
-      <div className="flex shrink-0 items-center gap-1.5">
-        {tool.installed ? (
-          <LaunchButton tool={tool} stale={stale} busy={busy} act={act} />
-        ) : (
-          <Button icon={<Download aria-hidden="true" />} disabled={!!busy} onClick={() => act("download")}>
-            {t("下载安装", "Get it")}
-          </Button>
-        )}
-        {applied ? (
-          <>
-            {tool.installed && !applied.conflict && (
-              <Button variant="ghost" disabled={!!busy} onClick={() => act("apply")}>
-                {t("更换", "Change")}
-              </Button>
-            )}
-            <Button icon={<RotateCcw aria-hidden="true" />} loading={busy === `restore:${tool.id}`} disabled={!!busy} onClick={() => act("restore")}>
-              {t("恢复", "Restore")}
-            </Button>
-          </>
-        ) : (
-          tool.installed &&
-          tool.protocol && (
-            <Button variant="primary" className="min-w-16" disabled={!!busy || !!tool.config_error} onClick={() => act("apply")}>
-              {t("接入", "Connect")}
-            </Button>
-          )
-        )}
-      </div>
-    </li>
-  );
-}
 
 function App() {
   const t = useT();
@@ -99,11 +33,11 @@ function App() {
     return () => clearTimeout(timer);
   }, [tools]);
   const [session, setSession] = useState<Session>();
+  // A saved sign-in is still being read, so the sign-in screen does not flash up first.
+  const [checked, setChecked] = useState(false);
   const [orgId, setOrgId] = useState("");
   const [keys, setKeys] = useState<Key[]>([]);
-  const [view, setView] = useState<View>("bind");
-  const [filter, setFilter] = useState<Filter>("all");
-  const [search, setSearch] = useState("");
+  const [view, setView] = useState<View>("tools");
   const [pending, setPending] = useState(false);
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState<Notice>();
@@ -188,9 +122,11 @@ function App() {
       report(error);
     });
     // A saved sign-in is picked up again; having none is not an error.
-    loadSession().catch((error) => {
-      if (!signedOut(String(error))) report(error);
-    });
+    loadSession()
+      .catch((error) => {
+        if (!signedOut(String(error))) report(error);
+      })
+      .finally(() => setChecked(true));
     // Tools installed or removed while the window was in the background show up on return.
     let last = Date.now();
     const focus = () => {
@@ -333,44 +269,13 @@ function App() {
 
   const all = tools ?? [];
   const peer = (tool: Tool) => all.find((other) => other.id === tool.shares || other.shares === tool.id);
-  const needle = search.trim().toLowerCase();
-  const shown = all.filter((tool) => (filter === "all" || (filter === "installed" && tool.installed) || (filter === "applied" && tool.applied)) && `${tool.name} ${tool.vendor}`.toLowerCase().includes(needle));
-  // Connected tools come first, tools that are not on this computer last.
-  const groups = [
-    { title: t("已安装", "Installed"), rows: [...shown.filter((tool) => tool.installed && tool.applied), ...shown.filter((tool) => tool.installed && !tool.applied)] },
-    { title: t("未安装", "Not installed"), rows: shown.filter((tool) => !tool.installed) },
-  ].filter((group) => group.rows.length);
-  const installed = all.filter((tool) => tool.installed).length;
-  const applied = all.filter((tool) => tool.applied).length;
   const active = open && (open.kind === "apply" || open.kind === "restore") ? all.find((tool) => tool.id === open.id) : undefined;
   const ready = bindable(all).length;
   const team = session?.orgs.find((org) => org.id === orgId);
 
-  const account = !session && (
-    <section className={cx(CARD, "mb-6 flex items-center gap-4 px-5 py-4")}>
-      <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary-strong">
-        <ShieldCheck className="size-5" aria-hidden="true" />
-      </span>
-      <div className="min-w-0 flex-1">
-        <h2 className="font-display text-[15px] font-semibold">{pending ? t("请在浏览器里完成授权", "Approve the sign-in in your browser") : t("登录 dlazy 账号", "Sign in to dlazy")}</h2>
-        <p className="mt-0.5 text-[13px] text-ash-600">{pending ? t("授权后回到这里，会自动完成登录。", "Come back here afterwards and you will be signed in.") : t("登录后，就能用团队的 API Key 接入本机的 AI 工具。", "Once signed in, you can connect the AI tools on this computer with your team's API keys.")}</p>
-      </div>
-      {pending ? (
-        <Button size="md" disabled={!!busy} onClick={cancelSignIn}>
-          {t("取消", "Cancel")}
-        </Button>
-      ) : (
-        <Button size="md" variant="primary" icon={<ArrowUpRight aria-hidden="true" />} loading={busy === "login"} onClick={signIn}>
-          {t("在浏览器登录", "Sign in with browser")}
-        </Button>
-      )}
-    </section>
-  );
-
   // A wide window has room for a side bar; a narrow one keeps the pages in a row across the top.
   const pages: { value: View; label: string; icon: ReactNode; dot?: boolean }[][] = [
     [
-      { value: "bind", label: t("一键绑定", "Connect"), icon: <Zap aria-hidden="true" /> },
       { value: "tools", label: t("工具", "Tools"), icon: <Wrench aria-hidden="true" /> },
       { value: "chats", label: t("会话", "Sessions"), icon: <MessagesSquare aria-hidden="true" /> },
       { value: "library", label: t("资源库", "Library"), icon: <Shelf aria-hidden="true" /> },
@@ -418,12 +323,33 @@ function App() {
           { label: t("退出登录", "Sign out"), icon: <LogOut aria-hidden="true" />, onSelect: signOut },
         ]}
       />
-    ) : pending ? (
-      <Chip tone="brand">{t("等待浏览器授权…", "Waiting for the browser…")}</Chip>
-    ) : (
-      <Button variant="primary" className={side ? "w-full" : undefined} loading={busy === "login"} onClick={signIn}>
-        {t("登录", "Sign in")}
-      </Button>
+    ) : null;
+
+  // Everything else needs an account, so signed out there is only the way to sign in.
+  if (!session)
+    return (
+      <div className="relative flex min-h-screen flex-col items-center justify-center px-6 pb-16">
+        <div className="hero-grid pointer-events-none absolute inset-x-0 top-0 h-72" aria-hidden="true" />
+        {checked && (
+          <div className="relative flex w-full max-w-sm flex-col items-center text-center">
+            {home}
+            <h1 className="mt-8 font-display text-[28px] font-bold leading-tight tracking-tight">{pending ? t("请在浏览器里完成授权", "Approve the sign-in in your browser") : t("登录 dlazy 账号", "Sign in to dlazy")}</h1>
+            <p className="mt-3 text-[15px] leading-6 text-ash-600">
+              {pending ? t("授权后回到这里，会自动完成登录。", "Come back here afterwards and you will be signed in.") : t("登录后，就能用团队的 API Key 接入本机的 AI 工具。", "Once signed in, you can connect the AI tools on this computer with your team's API keys.")}
+            </p>
+            {pending ? (
+              <Button size="md" className="mt-8 w-full" disabled={!!busy} onClick={cancelSignIn}>
+                {t("取消", "Cancel")}
+              </Button>
+            ) : (
+              <Button size="md" variant="primary" className="mt-8 w-full" icon={<ArrowUpRight aria-hidden="true" />} loading={busy === "login"} onClick={signIn}>
+                {t("在浏览器登录", "Sign in with browser")}
+              </Button>
+            )}
+          </div>
+        )}
+        {notice && <Toast notice={notice} close={() => setNotice(undefined)} />}
+      </div>
     );
 
   return (
@@ -478,83 +404,13 @@ function App() {
         {view === "settings" ? (
           <Settings page={page} report={report} />
         ) : view === "tools" ? (
-          <Toolbox tools={tools} refresh={refreshTools} page={page} launch={(tool, action) => act(tool, action)} stale={stale} busy={busy} host={host} />
+          <Toolbox tools={tools} slow={slowTools} refresh={refreshTools} page={page} act={act} bind={() => setOpen({ kind: "bind" })} ready={ready} stale={stale} busy={busy} host={host} />
         ) : view === "chats" ? (
           <Sessions host={host} />
         ) : view === "library" ? (
           <Library host={host} />
         ) : view === "usage" ? (
           <Usage page={page} />
-        ) : view === "bind" ? (
-          <>
-            <PageHead eyebrow={t("桌面版", "Desktop")} title={t("为 AI 工具接入 dlazy", "Connect your AI tools to dlazy")} text={t("选一把 API Key，一键写进本机的 AI 工具。不想用了，随时一键恢复原样。", "Pick an API key and write it into the AI tools on this computer in one click. One more click puts everything back.")}>
-              <Figures
-                rows={[
-                  [t("已安装", "Installed"), tools ? installed : "–"],
-                  [t("已接入", "Connected"), tools ? applied : "–"],
-                ]}
-              />
-            </PageHead>
-
-            {account}
-
-            <div className="mb-3 flex items-center justify-between gap-3">
-              <Segmented
-                small
-                label={t("筛选工具", "Filter tools")}
-                value={filter}
-                onChange={setFilter}
-                options={[
-                  { value: "all", label: t("全部", "All"), count: all.length },
-                  { value: "installed", label: t("已安装", "Installed"), count: installed },
-                  { value: "applied", label: t("已接入", "Connected"), count: applied },
-                ]}
-              />
-              <div className="flex items-center gap-1">
-                <SearchBox label={t("搜索工具", "Search tools")} value={search} onChange={setSearch} />
-                <IconButton label={t("重新检测本机工具", "Look for tools again")} loading={busy === "detect"} disabled={!!busy} onClick={() => void run("detect", refreshTools)}>
-                  <RefreshCw aria-hidden="true" />
-                </IconButton>
-                <Button variant="primary" className="ml-1" icon={<Zap aria-hidden="true" />} disabled={!!busy || !ready} title={tools && !ready ? t("本机没有可以接入的工具", "No tool on this computer can be connected") : undefined} onClick={() => setOpen({ kind: "bind" })}>
-                  {t("一键绑定", "Connect in one go")}
-                </Button>
-              </div>
-            </div>
-
-            {!tools && slowTools ? (
-              <div className={cx(CARD, "flex items-center justify-between gap-4 px-5 py-4")}>
-                <p role="status" className="text-sm text-ash-600">{t("检测本机工具耗时较长，可以刷新重试。", "Looking for tools is taking longer than expected.")}</p>
-                <Button icon={<RefreshCw aria-hidden="true" />} onClick={() => window.location.reload()}>
-                  {t("刷新重试", "Reload and retry")}
-                </Button>
-              </div>
-            ) : !tools ? (
-              <Loading label={t("正在检测本机工具", "Looking for tools on this computer")} rows={5} />
-            ) : groups.length ? (
-              groups.map((group) => (
-                <section key={group.title} className="mb-6 animate-fade-up">
-                  {filter === "all" && (
-                    <h2 className="label mb-2 px-1">
-                      {group.title} · {group.rows.length}
-                    </h2>
-                  )}
-                  <ul className={CARD}>
-                    {group.rows.map((tool) => (
-                      <ToolRow key={tool.id} tool={tool} peer={peer(tool)} stale={stale(tool)} busy={busy} act={(action) => act(tool, action)} />
-                    ))}
-                  </ul>
-                </section>
-              ))
-            ) : (
-              <p className={cx(CARD, "px-5 py-12 text-center text-sm text-ash-600")}>{needle
-                  ? t.format("没有找到“{0}”。", "Nothing found for \"{0}\".", search.trim())
-                  : filter === "applied"
-                    ? t("还没有接入任何工具。", "No tools are connected yet.")
-                    : filter === "installed"
-                      ? t("没有检测到已安装的工具，可以在“全部”里下载安装。", "No installed tools were found. You can get them under All.")
-                      : t("没有可用的工具。", "No tools available.")}</p>
-            )}
-          </>
         ) : (
           <>
             <div className="mb-8">
@@ -564,8 +420,6 @@ function App() {
               </h1>
               <p className="mt-3 max-w-xl text-[15px] leading-6 text-ash-600">{t("切换团队，查看可以用来接入 AI 工具的 API Key。", "Switch teams and see the API keys you can connect AI tools with.")}</p>
             </div>
-
-            {account}
 
             {session && (
               <div className="grid animate-fade-up grid-cols-[250px_1fr] items-start gap-5 max-[760px]:grid-cols-1">

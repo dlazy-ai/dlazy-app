@@ -188,6 +188,7 @@ const PATTERN: [RegExp, string][] = [
   [/^无法读取 (.+)$/, "Could not read $1"],
   [/^更换失败，原来的接入也未能还原（(.+)）$/, "The change failed, and the earlier connection could not be put back ($1)"],
   [/^没有权限替换 (.+)，请从下载页下载新版本$/, "No permission to replace $1. Get the new version from the download page"],
+  [/^已接入，但 dLazy MCP 未能写入：(.+)$/, "Connected, but the dLazy MCP server could not be added: $1"],
   [/^部分配置需要恢复：(.+)$/, "Part of the configuration still needs restoring: $1"],
   [/^配置中已存在 (.+)，请先在工具里移除或重命名该项$/, "The configuration already has $1. Remove or rename it in the tool first"],
   [/^配置中已存在 (.+)$/, "The configuration already has $1"],

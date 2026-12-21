@@ -1,6 +1,7 @@
 import { ArrowUpRight, Check, CircleAlert, LoaderCircle, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { rpc, signedOut, usable, type Key, type Session, type Tool } from "./api";
+import { McpOption } from "./apply";
 import { ToolIcon } from "./brand";
 import { useT } from "./i18n";
 import { Field, Problem } from "./kit";
@@ -43,6 +44,7 @@ export function BindDialog({ tools, session, orgId, keys, loading, switchTeam, s
   const [picked, setPicked] = useState(() => new Set(rows.filter((tool) => !tool.applied).map((tool) => tool.id)));
   const [results, setResults] = useState<Record<string, Result>>();
   const [working, setWorking] = useState(false);
+  const [mcp, setMcp] = useState(true);
   const key = choices.find((row) => row.id === keyId) ?? choices[0];
   const chosen = rows.filter((tool) => picked.has(tool.id));
   const title = t("一键绑定", "Connect in one go");
@@ -60,7 +62,7 @@ export function BindDialog({ tools, session, orgId, keys, loading, switchTeam, s
       setResults({ ...next });
       try {
         // The default model is used everywhere. One tool at a time can be given its own model.
-        await rpc("apply_tool", { toolId: tool.id, keyId: key.id, orgId, model: null, replace: !!tool.applied });
+        await rpc("apply_tool", { toolId: tool.id, keyId: key.id, orgId, model: null, replace: !!tool.applied, mcp: tool.mcp && mcp });
         next[tool.id] = "done";
       } catch (reason) {
         const message = String(reason);
@@ -205,6 +207,7 @@ export function BindDialog({ tools, session, orgId, keys, loading, switchTeam, s
           )}
         </Field>
 
+        {!results && chosen.some((tool) => tool.mcp) && <McpOption checked={mcp} disabled={working} onChange={setMcp} />}
         {!results && rows.some((tool) => tool.applied) && (
           <p className="flex items-center gap-2 text-[13px] leading-5 text-ash-600">
             <Chip>{t("已接入", "Connected")}</Chip>

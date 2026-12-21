@@ -1,4 +1,4 @@
-import { ArrowUpRight, Info, RefreshCw } from "lucide-react";
+import { ArrowUpRight, Check, Info, RefreshCw } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { rpc, signedOut, usable, type Key, type Model, type Session, type Tool } from "./api";
 import { ToolIcon } from "./brand";
@@ -56,6 +56,32 @@ function Choice({ checked, title, text, onSelect }: { checked: boolean; title: s
   );
 }
 
+/** The opt-out for dlazy's MCP server, which gives a tool web search, web pages and pictures. */
+export function McpOption({ checked, disabled, onChange }: { checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void }) {
+  const t = useT();
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={cx(
+        "flex w-full items-start gap-3 rounded-xl border px-3.5 py-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-60",
+        checked ? "border-primary bg-primary/[0.04]" : "border-line-medium hover:border-line-strong",
+      )}
+    >
+      <span className={cx("mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border", checked ? "border-primary bg-primary text-white" : "border-line-strong bg-white")}>{checked && <Check className="size-3" strokeWidth={3} aria-hidden="true" />}</span>
+      <span className="min-w-0">
+        <span className="block text-sm font-medium">{t("同时添加 dLazy MCP", "Also add the dLazy MCP server")}</span>
+        <span className="mt-0.5 block text-[13px] leading-5 text-ash-600">
+          {t("让工具不登录 ChatGPT 也能联网搜索、读取网页和生成图片，按次从团队余额扣费。不需要可取消勾选。", "Lets the tool search the web, read pages and make images without a ChatGPT sign-in. Each use is paid from the team balance. Untick it if you don't want it.")}
+        </span>
+      </span>
+    </button>
+  );
+}
+
 /** Chooses the team, the API key and the model, then writes them into the tool. */
 export function ApplyDialog({ tool, peer, session, orgId, keys, loading, switchTeam, signIn, manage, close, done, failed }: Props) {
   const t = useT();
@@ -67,6 +93,7 @@ export function ApplyDialog({ tool, peer, session, orgId, keys, loading, switchT
   const [model, setModel] = useState(before?.model ?? "");
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
+  const [mcp, setMcp] = useState(true);
   const key = choices.find((row) => row.id === keyId) ?? choices[0];
   const forced = custom && !tool.select_in_tool;
 
@@ -97,7 +124,7 @@ export function ApplyDialog({ tool, peer, session, orgId, keys, loading, switchT
     setWorking(true);
     setError("");
     try {
-      await rpc("apply_tool", { toolId: tool.id, keyId: key.id, orgId, model: forced ? model : null, replace: !!before });
+      await rpc("apply_tool", { toolId: tool.id, keyId: key.id, orgId, model: forced ? model : null, replace: !!before, mcp: tool.mcp && mcp });
       done();
     } catch (reason) {
       setWorking(false);
@@ -213,6 +240,7 @@ export function ApplyDialog({ tool, peer, session, orgId, keys, loading, switchT
             )}
           </Field>
         )}
+        {tool.mcp && <McpOption checked={mcp} disabled={working} onChange={setMcp} />}
         <ul className="space-y-1.5">
           {notes.map((note) => (
             <li key={note} className="flex gap-2 text-[13px] leading-5 text-ash-600">
