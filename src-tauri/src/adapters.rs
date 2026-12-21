@@ -769,6 +769,9 @@ fn codex_config(
     models: &[Model],
 ) -> Result<()> {
     root.insert("model_provider", value("dlazy"));
+    // A model catalog another provider wrote (asale, for one) lists its models, not dlazy's,
+    // and once that provider deletes the file Codex and the ChatGPT app refuse to start.
+    root.remove("model_catalog_json");
     // Without a model Codex asks for its own built-in default, which dlazy may not serve, so
     // a model dlazy does not offer is swapped for the first one it does. dlazy accepts bare
     // OpenAI ids as well as `openai/` ones.
