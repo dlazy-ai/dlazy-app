@@ -52,7 +52,7 @@ export type Skill = { name: string; description: string; stored: boolean; states
 export type Skills = { skills: Skill[]; places: { id: string; path: string }[]; store: string };
 
 /** The tools the library and the conversation list know, by the id the app uses for them. */
-export const AGENT: Record<string, string> = { claude: "Claude Code", codex: "Codex CLI", gemini: "Gemini CLI", opencode: "OpenCode", agents: "~/.agents" };
+export const AGENT: Record<string, string> = { claude: "Claude Code", codex: "Codex CLI", opencode: "OpenCode", agents: "~/.agents" };
 
 export const rpc = <T,>(command: string, args?: Record<string, unknown>) => invoke<T>(command, args);
 

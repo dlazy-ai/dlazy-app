@@ -105,7 +105,7 @@ export function Sessions({ host }: { host: Host }) {
 
   return (
     <>
-      <PageHead eyebrow={t("会话", "Sessions")} title={t("本机会话", "Local conversations")} text={t("Claude Code、Codex 和 Gemini CLI 留在本机的会话都在这里：按项目找、搜聊天内容、回到终端接着聊。", "Everything Claude Code, Codex and Gemini CLI keep on this computer: browse by project, search what was said, and carry on in a terminal.")}>
+      <PageHead eyebrow={t("会话", "Sessions")} title={t("本机会话", "Local conversations")} text={t("Claude Code 和 Codex 留在本机的会话都在这里：按项目找、搜聊天内容、回到终端接着聊。", "Everything Claude Code and Codex keep on this computer: browse by project, search what was said, and carry on in a terminal.")}>
         <Figures
           rows={[
             [t("会话", "Sessions"), chats ? all.length : "–"],
@@ -123,7 +123,7 @@ export function Sessions({ host }: { host: Host }) {
             setTool(next);
             setProject("*");
           }}
-          options={[{ value: "all", label: t("全部", "All"), count: all.length }, ...["claude", "codex", "gemini"].map((id) => ({ value: id, label: name(id), count: counts[id] ?? 0 }))]}
+          options={[{ value: "all", label: t("全部", "All"), count: all.length }, ...["claude", "codex"].map((id) => ({ value: id, label: name(id), count: counts[id] ?? 0 }))]}
         />
         <div className="flex items-center gap-1">
           <Button variant="ghost" icon={<Trash2 aria-hidden="true" />} onClick={() => setTrash(true)}>
@@ -166,7 +166,7 @@ export function Sessions({ host }: { host: Host }) {
       ) : deep && searching && !hits ? (
         <Loading label={t("正在搜索聊天内容", "Searching the messages")} rows={3} />
       ) : !matched.length ? (
-        <Empty>{needle ? t.format("没有找到“{0}”。", "Nothing found for \"{0}\".", needle) : all.length ? t("这个筛选下没有会话。", "No conversations match this filter.") : t("本机还没有 Claude Code、Codex 或 Gemini CLI 的会话记录。", "There are no Claude Code, Codex or Gemini CLI conversations on this computer yet.")}</Empty>
+        <Empty>{needle ? t.format("没有找到“{0}”。", "Nothing found for \"{0}\".", needle) : all.length ? t("这个筛选下没有会话。", "No conversations match this filter.") : t("本机还没有 Claude Code 或 Codex 的会话记录。", "There are no Claude Code or Codex conversations on this computer yet.")}</Empty>
       ) : (
         <div className={cx(searching && "opacity-60")}>
           {groups.map(([path, rows]) => (

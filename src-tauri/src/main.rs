@@ -582,7 +582,7 @@ fn launch_tool(state: State<'_, Desktop>, tool_id: String) -> Reply<()> {
             adapters::sync_codex_login(&state.home, &state.dir).map_err(message)?;
         }
     }
-    let env_file = launch_env(&state.home, &state.dir, tool);
+    let env_file = launch_env(&state.dir, tool);
     tools::launch(tool, &state.home, &state.dir, env_file.as_deref()).map_err(message)
 }
 
@@ -622,7 +622,7 @@ async fn restart_tool(state: State<'_, Desktop>, tool_id: String) -> Reply<Optio
         *active = Some(cancel.clone());
     }
     let result = blocking(move || {
-        let env_file = launch_env(&home, &dir, tool);
+        let env_file = launch_env(&dir, tool);
         tools::restart(tool, &home, &dir, env_file.as_deref(), &cancel)
     })
     .await;
@@ -647,14 +647,9 @@ fn cancel_restart(state: State<'_, Desktop>) -> Reply<()> {
 }
 
 /// The file a connected terminal tool's environment is read from when it starts.
-fn launch_env(home: &Path, dir: &Path, tool: tools::Tool) -> Option<PathBuf> {
+fn launch_env(dir: &Path, tool: tools::Tool) -> Option<PathBuf> {
     match tool.id {
         "agy" => Some(dir.join("agy.env")).filter(|file| file.is_file()),
-        // Only a connection dlazy made: the user's own Gemini setup is left to Gemini CLI.
-        "gemini" => files::Backup::load(&journal(dir, tool))
-            .ok()
-            .flatten()
-            .map(|_| adapters::gemini_env(home)),
         _ => None,
     }
 }
@@ -837,7 +832,7 @@ async fn resume_session(state: State<'_, Desktop>, tool: String, path: String) -
     blocking(move || {
         let (id, project) = sessions::resumable(&dir, &tool, &path)?;
         let tool = tools::find(&tool)?;
-        let env_file = launch_env(&home, &dir, tool);
+        let env_file = launch_env(&dir, tool);
         tools::resume(tool, &id, &project, &home, &dir, env_file.as_deref())
     })
     .await

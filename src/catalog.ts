@@ -19,7 +19,6 @@ const NODE: Recipe["needs"] = ["需要先安装 Node.js", "Needs Node.js"];
 const RECIPES: Record<string, Recipe> = {
   claude: { unix: "curl -fsSL https://claude.ai/install.sh | bash", windows: "npm install -g @anthropic-ai/claude-code" },
   codex: { unix: "curl -fsSL https://chatgpt.com/codex/install.sh | sh", windows: "irm https://chatgpt.com/codex/install.ps1 | iex" },
-  gemini: { unix: "npm install -g @google/gemini-cli", needs: NODE },
   opencode: { unix: "curl -fsSL https://opencode.ai/install | bash", windows: "npm install -g opencode-ai" },
   openclaw: { unix: "curl -fsSL https://openclaw.ai/install.sh | bash" },
   hermes: { unix: "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash", windows: "irm https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.ps1 | iex" },
@@ -45,6 +44,5 @@ export function recipe(id: string): { command: string; needs?: [string, string] 
 /** How a conversation is continued from a terminal. */
 export function resumeCommand(tool: string, id: string): string | undefined {
   if (tool === "claude") return `claude --resume ${id}`;
-  if (tool === "gemini") return `gemini --resume ${id}`;
   if (tool === "codex") return `codex resume ${id}`;
 }

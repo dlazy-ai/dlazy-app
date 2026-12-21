@@ -97,16 +97,6 @@ pub const TOOLS: &[Tool] = &[
         shares: Some("codex"),
     },
     cli!(
-        "gemini",
-        "Gemini CLI",
-        "Google",
-        "gemini",
-        "https://geminicli.com/docs/get-started/installation/",
-        Some("gemini"),
-        false,
-        false
-    ),
-    cli!(
         "opencode",
         "OpenCode",
         "Anomaly",
@@ -615,8 +605,7 @@ fn launch_environment(path: &Path) -> Result<LaunchEnvironment> {
     Ok((vars, model))
 }
 
-/// Shell lines that export the connection from `env_file` when it exists. Gemini CLI ignores
-/// `~/.gemini/.env` in folders the user has not trusted, but always honours these variables.
+/// Shell lines that export the connection from `env_file` when it exists.
 /// The values are read as data when the script runs, so a saved script never holds the key.
 #[cfg(unix)]
 fn env_script(env_file: &Path, first: Option<&str>) -> String {
@@ -674,7 +663,7 @@ fn open_script(script: &Path) -> Result<()> {
 /// The arguments that make a tool continue one of its earlier sessions.
 pub fn resume_args(tool: &str, session: &str) -> Option<Vec<String>> {
     match tool {
-        "claude" | "gemini" => Some(vec!["--resume".into(), session.into()]),
+        "claude" => Some(vec!["--resume".into(), session.into()]),
         "codex" => Some(vec!["resume".into(), session.into()]),
         _ => None,
     }
@@ -882,7 +871,7 @@ pub fn versions(home: &Path, refresh: bool) -> Vec<Installed> {
 }
 
 /// `env_file` holds the connection a terminal tool reads from its environment: Antigravity's
-/// launch settings, or Gemini CLI's `.env`.
+/// launch settings.
 pub fn launch(tool: Tool, home: &Path, app_dir: &Path, env_file: Option<&Path>) -> Result<()> {
     let paths = search_path(home);
     let program = match locate(tool, home, &paths).context("没有找到工具，请安装后重新检测")?

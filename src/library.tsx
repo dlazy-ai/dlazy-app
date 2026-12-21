@@ -10,7 +10,7 @@ import { Button, Chip, Dialog, IconButton, Segmented, Select, cx } from "./ui";
 type Tab = "prompts" | "mcp" | "skills";
 
 /** Column titles short enough for a narrow table. */
-const SHORT: Record<string, string> = { claude: "Claude", codex: "Codex", gemini: "Gemini", opencode: "OpenCode", agents: ".agents" };
+const SHORT: Record<string, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode", agents: ".agents" };
 
 /** Reads one part of the library, and reads it again when asked. */
 function useRead<T>(command: string) {
@@ -137,7 +137,7 @@ function PromptsTab({ host, count }: TabProps) {
           </div>
         </div>
         {!data.prompts.length ? (
-          <Empty>{t("还没有保存的指令。新建一条，或从模板开始，再写入 Claude Code、Codex、Gemini CLI 或 OpenCode。", "No instructions saved yet. Write one or start from a template, then put it into Claude Code, Codex, Gemini CLI or OpenCode.")}</Empty>
+          <Empty>{t("还没有保存的指令。新建一条，或从模板开始，再写入 Claude Code、Codex 或 OpenCode。", "No instructions saved yet. Write one or start from a template, then put it into Claude Code, Codex or OpenCode.")}</Empty>
         ) : (
           <ul className={CARD}>
             {data.prompts.map((prompt) => (
@@ -365,7 +365,7 @@ function FileDialog({ target, busy, close, save }: { target: Target; busy: boole
 
 // ───────────────────────────── MCP servers ─────────────────────────────
 
-const MCP_GRID = "grid grid-cols-[minmax(0,1fr)_repeat(4,64px)_128px] items-center gap-2 px-5";
+const MCP_GRID = "grid grid-cols-[minmax(0,1fr)_repeat(3,64px)_128px] items-center gap-2 px-5";
 
 /** `A=1` lines, or `Name: value` lines, as a table. Lines without the mark are left out. */
 function pairs(text: string, mark: string) {
@@ -586,7 +586,7 @@ function McpDialog({ server, busy, close, save }: { server?: Server; busy: boole
 
 // ───────────────────────────── Skills ─────────────────────────────
 
-const SKILL_GRID = "grid grid-cols-[minmax(0,1fr)_repeat(5,58px)_128px] items-center gap-2 px-5";
+const SKILL_GRID = "grid grid-cols-[minmax(0,1fr)_repeat(4,58px)_128px] items-center gap-2 px-5";
 
 function SkillsTab({ host, count }: TabProps) {
   const t = useT();

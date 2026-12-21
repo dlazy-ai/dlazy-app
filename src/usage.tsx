@@ -168,7 +168,7 @@ export function Usage({ page }: { page: (id: string) => void }) {
           </dl>
 
           {!total(view.sum) ? (
-            <Empty>{all.length ? t("这段时间里没有用量记录，换个时间范围看看。", "Nothing was used in this period. Try another range.") : t("本机的会话记录里还没有 token 统计。用 Claude Code、Codex 或 Gemini CLI 聊几句再回来。", "The conversations on this computer carry no token counts yet. Use Claude Code, Codex or Gemini CLI for a while, then come back.")}</Empty>
+            <Empty>{all.length ? t("这段时间里没有用量记录，换个时间范围看看。", "Nothing was used in this period. Try another range.") : t("本机的会话记录里还没有 token 统计。用 Claude Code 或 Codex 聊几句再回来。", "The conversations on this computer carry no token counts yet. Use Claude Code or Codex for a while, then come back.")}</Empty>
           ) : (
             <>
               <section className={cx(CARD, "px-5 py-4")}>
@@ -275,7 +275,7 @@ export function Usage({ page }: { page: (id: string) => void }) {
             </>
           )}
 
-          <p className="px-1 text-xs leading-5 text-ash-500">{t("数字来自 Claude Code、Codex 和 Gemini CLI 写在本机会话文件里的 token 计数，只在本机统计。这里不计算费用，账单以网页控制台为准。", "The figures are the token counts Claude Code, Codex and Gemini CLI write into their conversation files, added up on this computer only. Costs are not worked out here; the web console has the bill.")}</p>
+          <p className="px-1 text-xs leading-5 text-ash-500">{t("数字来自 Claude Code 和 Codex 写在本机会话文件里的 token 计数，只在本机统计。这里不计算费用，账单以网页控制台为准。", "The figures are the token counts Claude Code and Codex write into their conversation files, added up on this computer only. Costs are not worked out here; the web console has the bill.")}</p>
         </div>
       )}
     </>

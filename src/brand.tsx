@@ -4,7 +4,6 @@ import claudeApp from "./assets/icons/claude-color.svg";
 import claude from "./assets/icons/claudecode-color.svg";
 import codex from "./assets/icons/codex-color.svg";
 import deepseek from "./assets/icons/deepseek-color.svg";
-import gemini from "./assets/icons/geminicli-color.svg";
 import copilot from "./assets/icons/githubcopilot.svg";
 import grok from "./assets/icons/grok.svg";
 import hermes from "./assets/icons/hermes.png";
@@ -22,7 +21,6 @@ const ICONS: Record<string, string> = {
   "claude-desktop": claudeApp,
   codex,
   chatgpt: openai,
-  gemini,
   opencode,
   openclaw,
   hermes,

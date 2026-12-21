@@ -17,9 +17,9 @@ use std::{
 use toml_edit::{value, Array, DocumentMut, InlineTable, Item, Table};
 
 /// The tools that read an instruction file and MCP servers.
-const AGENTS: [&str; 4] = ["claude", "codex", "gemini", "opencode"];
+const AGENTS: [&str; 3] = ["claude", "codex", "opencode"];
 /// Where skills can be linked: the tools, and the folder several of them share.
-const SHELVES: [&str; 5] = ["claude", "codex", "gemini", "opencode", "agents"];
+const SHELVES: [&str; 4] = ["claude", "codex", "opencode", "agents"];
 
 fn now() -> i64 {
     std::time::SystemTime::now()
@@ -29,10 +29,6 @@ fn now() -> i64 {
 
 fn root(app: &Path) -> PathBuf {
     app.join("library")
-}
-
-fn gemini_dir(home: &Path) -> PathBuf {
-    tools::dir(home, "GEMINI_CLI_HOME", ".").join(".gemini")
 }
 
 // ───────────────────────────── Instructions ─────────────────────────────
@@ -69,7 +65,6 @@ fn instruction(home: &Path, tool: &str) -> Result<PathBuf> {
     Ok(match tool {
         "claude" => tools::dir(home, "CLAUDE_CONFIG_DIR", ".claude").join("CLAUDE.md"),
         "codex" => tools::dir(home, "CODEX_HOME", ".codex").join("AGENTS.md"),
-        "gemini" => gemini_dir(home).join("GEMINI.md"),
         "opencode" => adapters::opencode_dir(home).join("AGENTS.md"),
         _ => bail!("这个工具没有指令文件"),
     })
@@ -275,7 +270,6 @@ fn mcp_file(home: &Path, tool: &str) -> Result<PathBuf> {
             }
         }
         "codex" => tools::dir(home, "CODEX_HOME", ".codex").join("config.toml"),
-        "gemini" => gemini_dir(home).join("settings.json"),
         "opencode" => adapters::opencode_config(home),
         _ => bail!("这个工具不支持 MCP 服务"),
     })
@@ -345,15 +339,8 @@ fn decode(tool: &str, entry: &Value) -> Option<(Spec, bool)> {
             env: pairs(entry.get("env")),
             ..Spec::default()
         }
-    } else if !word("httpUrl").is_empty() {
-        remote("http", word("httpUrl"))
     } else {
-        // Gemini CLI reads a bare `url` as SSE; Claude Code names the kind.
-        let sse = if tool == "gemini" {
-            word("type") != "http"
-        } else {
-            word("type") == "sse"
-        };
+        let sse = word("type") == "sse";
         remote(if sse { "sse" } else { "http" }, word("url"))
     };
     (spec.kind == "stdio" || !spec.url.is_empty()).then_some((spec, on))
@@ -369,7 +356,6 @@ fn encode(tool: &str, spec: &Spec, entry: &mut Map<String, Value>) {
         "env",
         "environment",
         "url",
-        "httpUrl",
         "headers",
         "enabled",
         "disabled",
@@ -400,14 +386,6 @@ fn encode(tool: &str, spec: &Spec, entry: &mut Map<String, Value>) {
             if !spec.env.is_empty() {
                 entry.insert("env".into(), json!(spec.env));
             }
-        }
-        "gemini" => {
-            let key = if spec.kind == "http" {
-                "httpUrl"
-            } else {
-                "url"
-            };
-            entry.insert(key.into(), json!(spec.url));
         }
         _ => {
             entry.insert("type".into(), json!(spec.kind));
@@ -815,7 +793,6 @@ fn place(home: &Path, id: &str) -> Result<PathBuf> {
     Ok(match id {
         "claude" => tools::dir(home, "CLAUDE_CONFIG_DIR", ".claude"),
         "codex" => tools::dir(home, "CODEX_HOME", ".codex"),
-        "gemini" => gemini_dir(home),
         "opencode" => adapters::opencode_dir(home),
         "agents" => home.join(".agents"),
         _ => bail!("这个工具不支持技能"),
@@ -1099,11 +1076,9 @@ mod tests {
                 assert!(servers_in(tool, &cleared).unwrap().is_empty(), "{tool}");
             }
         }
-        // Gemini and Claude tell SSE from HTTP; OpenCode works it out; Codex has none.
-        for tool in ["claude", "gemini"] {
-            let text = put(tool, "", "acme", Some(&remote("sse"))).unwrap();
-            assert_eq!(servers_in(tool, &text).unwrap()[0].1, remote("sse"));
-        }
+        // Claude tells SSE from HTTP; OpenCode works it out; Codex has none.
+        let text = put("claude", "", "acme", Some(&remote("sse"))).unwrap();
+        assert_eq!(servers_in("claude", &text).unwrap()[0].1, remote("sse"));
         assert!(put("codex", "", "acme", Some(&remote("sse"))).is_err());
     }
 
@@ -1152,21 +1127,21 @@ mod tests {
         assert!(home.join(".codex/config.toml").is_file());
 
         // Renaming follows into the tools that use it.
-        toggle_mcp(home, app, "acme", "gemini", false).unwrap();
+        toggle_mcp(home, app, "acme", "opencode", false).unwrap();
         save_mcp(home, app, "acme2", &remote("http"), Some("acme")).unwrap();
         let all = mcp(home, app).unwrap();
         assert_eq!(all.servers.len(), 1);
         assert_eq!(all.servers[0].name, "acme2");
         assert_eq!(all.servers[0].spec, remote("http"));
-        assert_eq!(all.servers[0].tools, ["claude", "codex", "opencode"]);
+        assert_eq!(all.servers[0].tools, ["claude", "codex"]);
 
         // A server only a tool knows is kept before it is switched off.
         files::write(
-            &home.join(".gemini/settings.json"),
-            Some(r#"{"mcpServers": {"solo": {"httpUrl": "https://solo.example.com"}}}"#),
+            &adapters::opencode_config(home),
+            Some(r#"{"mcp": {"solo": {"type": "remote", "url": "https://solo.example.com"}}}"#),
         )
         .unwrap();
-        toggle_mcp(home, app, "solo", "gemini", false).unwrap();
+        toggle_mcp(home, app, "solo", "opencode", false).unwrap();
         let all = mcp(home, app).unwrap();
         let solo = all.servers.iter().find(|row| row.name == "solo").unwrap();
         assert!(solo.stored && solo.tools.is_empty());
@@ -1247,15 +1222,9 @@ mod tests {
         let all = skills(home, app).unwrap();
         let row = |name: &str| all.skills.iter().find(|row| row.name == name).unwrap();
         assert_eq!(row("review").description, "Reviews: code");
-        assert_eq!(
-            row("review").states,
-            ["linked", "none", "none", "none", "none"]
-        );
+        assert_eq!(row("review").states, ["linked", "none", "none", "none"]);
         assert_eq!(row("notes").description, "Takes notes");
-        assert_eq!(
-            row("notes").states,
-            ["none", "linked", "none", "none", "none"]
-        );
+        assert_eq!(row("notes").states, ["none", "linked", "none", "none"]);
         assert!(row("notes").stored);
         assert!(skill_text(home, app, "notes").unwrap().ends_with("body"));
 

@@ -2,7 +2,7 @@
 //! to a local trash, and the token counts recorded in the same files.
 //!
 //! The file formats follow what cc-switch (MIT, Copyright (c) 2025 Jason Young) reads for
-//! Claude Code, Codex CLI and Gemini CLI. Nothing here leaves the computer.
+//! Claude Code and Codex CLI. Nothing here leaves the computer.
 use crate::{files, tools};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -95,7 +95,6 @@ enum Kind {
     Claude,
     ClaudeAgent,
     Codex,
-    Gemini,
 }
 
 impl Kind {
@@ -103,7 +102,6 @@ impl Kind {
         Ok(match tool {
             "claude" => Kind::Claude,
             "codex" => Kind::Codex,
-            "gemini" => Kind::Gemini,
             _ => bail!("暂不支持读取这个工具的会话"),
         })
     }
@@ -113,7 +111,6 @@ pub fn tool_name(tool: &str) -> &'static str {
     match tool {
         "claude" => "Claude Code",
         "codex" => "Codex CLI",
-        "gemini" => "Gemini CLI",
         _ => "",
     }
 }
@@ -760,147 +757,12 @@ fn scan_codex(path: &Path) -> Result<Option<Session>> {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Gemini CLI: ~/.gemini/tmp/<project>/chats/session-*.json or .jsonl
-
-/// The session's own fields and its messages, after replaying edits recorded in a `.jsonl` file.
-fn gemini_load(path: &Path) -> Result<(Value, Vec<Value>)> {
-    let raw = fs::read(path)?;
-    if path
-        .extension()
-        .is_some_and(|extension| extension == "json")
-    {
-        let mut root: Value = serde_json::from_slice(&raw)?;
-        let messages = root["messages"]
-            .take()
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        return Ok((root, messages));
-    }
-    let (mut meta, mut messages) = (serde_json::Map::new(), Vec::<Value>::new());
-    for line in raw.split(|byte| *byte == b'\n') {
-        let Ok(Value::Object(mut entry)) = serde_json::from_slice::<Value>(line) else {
-            continue;
-        };
-        if let Some(Value::Object(set)) = entry.remove("$set") {
-            for (key, value) in set {
-                if key == "messages" {
-                    messages = value.as_array().cloned().unwrap_or_default();
-                } else {
-                    meta.insert(key, value);
-                }
-            }
-        } else if let Some(target) = entry.get("$rewindTo") {
-            match messages.iter().position(|message| &message["id"] == target) {
-                Some(at) => messages.truncate(at),
-                None => messages.clear(),
-            }
-        } else if entry.get("id").is_some_and(Value::is_string) && !entry.contains_key("sessionId")
-        {
-            let entry = Value::Object(entry);
-            match messages
-                .iter_mut()
-                .find(|message| message["id"] == entry["id"])
-            {
-                Some(old) => *old = entry,
-                None => messages.push(entry),
-            }
-        } else if entry.contains_key("sessionId") {
-            meta.extend(entry);
-        }
-    }
-    Ok((Value::Object(meta), messages))
-}
-
-fn gemini_text(content: &Value) -> String {
-    match content {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part["text"].as_str().or(part.as_str()))
-            .collect::<Vec<_>>()
-            .join("\n\n"),
-        _ => content["text"].as_str().unwrap_or_default().to_owned(),
-    }
-}
-
-fn scan_gemini(path: &Path) -> Result<Option<Session>> {
-    let (meta, entries) = gemini_load(path)?;
-    let Some(id) = meta["sessionId"].as_str().filter(|id| !id.is_empty()) else {
-        return Ok(None);
-    };
-    let (mut first, mut model, mut messages, mut last) = (None::<String>, String::new(), 0u32, 0);
-    let mut tally = Tally::default();
-    for entry in &entries {
-        let time = entry["timestamp"].as_str().and_then(instant);
-        last = last.max(time.unwrap_or(0));
-        match entry["type"].as_str() {
-            Some("user") => {
-                let text = gemini_text(&entry["content"]);
-                if typed(&text) {
-                    messages += 1;
-                    first.get_or_insert_with(|| headline(&text));
-                }
-            }
-            Some("gemini") => {
-                messages += 1;
-                if let Some(name) = entry["model"].as_str() {
-                    model = name.to_owned();
-                }
-                let tokens = |name: &str| entry["tokens"][name].as_u64().unwrap_or(0);
-                let cached = tokens("cached").min(tokens("input"));
-                tally.add(
-                    time.unwrap_or(last),
-                    &model,
-                    tokens("input") - cached,
-                    tokens("output") + tokens("thoughts"),
-                    cached,
-                    0,
-                );
-            }
-            _ => {}
-        }
-    }
-    if messages == 0 {
-        return Ok(None);
-    }
-    let project = path
-        .parent()
-        .and_then(Path::parent)
-        .and_then(|folder| fs::read_to_string(folder.join(".project_root")).ok())
-        .map(|text| text.trim().to_owned())
-        .unwrap_or_default();
-    let created = meta["startTime"].as_str().and_then(instant);
-    let updated = meta["lastUpdated"]
-        .as_str()
-        .and_then(instant)
-        .unwrap_or(last);
-    Ok(Some(Session {
-        tool: "gemini".into(),
-        id: id.to_owned(),
-        title: first.unwrap_or_else(|| base_name(&project)),
-        project,
-        created: created.unwrap_or(updated),
-        updated,
-        path: path.to_string_lossy().into_owned(),
-        messages,
-        model,
-        usage: tally.done(),
-        child: false,
-        size: 0,
-    }))
-}
-
-// ---------------------------------------------------------------------------------------------
 // Finding the files and remembering what was read from them
 
-fn roots(home: &Path) -> [PathBuf; 3] {
+fn roots(home: &Path) -> [PathBuf; 2] {
     [
         tools::dir(home, "CLAUDE_CONFIG_DIR", ".claude").join("projects"),
         tools::dir(home, "CODEX_HOME", ".codex").join("sessions"),
-        tools::dir(home, "GEMINI_CLI_HOME", ".")
-            .join(".gemini")
-            .join("tmp"),
     ]
 }
 
@@ -937,7 +799,7 @@ fn found(kind: Kind, path: PathBuf, list: &mut Vec<Found>) {
 }
 
 fn find(home: &Path) -> Vec<Found> {
-    let [claude, codex, gemini] = roots(home);
+    let [claude, codex] = roots(home);
     let mut list = Vec::new();
     for project in entries(&claude) {
         for entry in entries(&project.path()) {
@@ -969,20 +831,6 @@ fn find(home: &Path) -> Vec<Found> {
             }
         }
     }
-    for project in entries(&gemini) {
-        for entry in entries(&project.path().join("chats")) {
-            let path = entry.path();
-            if !entry.file_name().to_string_lossy().starts_with("session-") {
-                continue;
-            }
-            // A session that was moved to the newer format keeps its old file beside it.
-            if ends(&path, "jsonl")
-                || (ends(&path, "json") && !path.with_extension("jsonl").is_file())
-            {
-                found(Kind::Gemini, path, &mut list);
-            }
-        }
-    }
     list
 }
 
@@ -991,7 +839,6 @@ fn read(file: &Found) -> Option<Session> {
         Kind::Claude => scan_claude(&file.path, false),
         Kind::ClaudeAgent => scan_claude(&file.path, true),
         Kind::Codex => scan_codex(&file.path),
-        Kind::Gemini => scan_gemini(&file.path),
     };
     session.ok().flatten().map(|mut session| {
         session.size = file.size;
@@ -1255,41 +1102,6 @@ fn replay(
                 _ => true,
             }
         }),
-        Kind::Gemini => {
-            if !wanted(&fs::read(path)?) {
-                return Ok(());
-            }
-            for entry in gemini_load(path)?.1 {
-                let role = match entry["type"].as_str() {
-                    Some("user") => "user",
-                    Some("gemini") => "assistant",
-                    _ => continue,
-                };
-                let text = gemini_text(&entry["content"]);
-                let calls: Vec<String> = entry["toolCalls"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|call| call["name"].as_str().map(str::to_owned))
-                    .collect();
-                if text.trim().is_empty() && calls.is_empty() {
-                    continue;
-                }
-                let time = entry["timestamp"].as_str().and_then(instant).unwrap_or(0);
-                if !each(
-                    None,
-                    Message {
-                        role,
-                        text,
-                        time,
-                        tools: calls,
-                    },
-                ) {
-                    break;
-                }
-            }
-            Ok(())
-        }
     }
 }
 
@@ -2019,67 +1831,6 @@ mod tests {
                 "019aaaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee".into(),
                 "/work/api".into()
             )
-        );
-    }
-
-    #[test]
-    fn a_gemini_session_replays_its_edits() {
-        let (home, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let chats = home.path().join(".gemini/tmp/demo/chats");
-        put(
-            &chats.join("session-old.json"),
-            &[r#"{"sessionId":"old","messages":[{"id":"1","type":"user","content":"stale"}]}"#],
-        );
-        put(
-            &chats.join("session-old.jsonl"),
-            &[
-                r#"{"sessionId":"g-1","startTime":"2026-11-29T08:00:00Z"}"#,
-                r#"{"id":"1","type":"user","content":"first try","timestamp":"2026-11-29T08:00:01Z"}"#,
-                r#"{"id":"2","type":"gemini","content":"dropped","tokens":{"input":900,"output":900},"model":"gemini-3-pro","timestamp":"2026-11-29T08:00:02Z"}"#,
-                r#"{"$rewindTo":"2"}"#,
-                r#"{"id":"3","type":"gemini","content":[{"text":"kept"}],"tokens":{"input":50,"output":5,"cached":20,"thoughts":3},"model":"gemini-3-pro","timestamp":"2026-11-29T08:00:03Z"}"#,
-                r#"{"id":"1","type":"user","content":"draw a chart","timestamp":"2026-11-29T08:00:01Z"}"#,
-                r#"{"$set":{"lastUpdated":"2026-11-29T08:05:00Z"}}"#,
-            ],
-        );
-        fs::write(
-            home.path().join(".gemini/tmp/demo/.project_root"),
-            "/work/charts\n",
-        )
-        .unwrap();
-        let sessions = scan(home.path(), dir.path()).unwrap();
-        assert_eq!(sessions.len(), 1);
-        let session = &sessions[0];
-        assert_eq!(
-            (
-                session.id.as_str(),
-                session.title.as_str(),
-                session.project.as_str(),
-                session.messages
-            ),
-            ("g-1", "draw a chart", "/work/charts", 2)
-        );
-        assert_eq!(session.updated, instant("2026-11-29T08:05:00Z").unwrap());
-        assert_eq!(
-            session.usage,
-            [Slice {
-                hour: session.created / 3_600_000,
-                model: "gemini-3-pro".into(),
-                input: 30,
-                output: 8,
-                cache_read: 20,
-                cache_write: 0,
-                requests: 1
-            }]
-        );
-        let shown = messages(dir.path(), "gemini", &session.path).unwrap();
-        assert_eq!(
-            shown
-                .messages
-                .iter()
-                .map(|m| (m.role, m.text.as_str()))
-                .collect::<Vec<_>>(),
-            [("user", "draw a chart"), ("assistant", "kept")]
         );
     }
 

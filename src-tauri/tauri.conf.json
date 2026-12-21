@@ -10,7 +10,21 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [{ "label": "main", "title": "dlazy", "width": 1120, "height": 780, "minWidth": 680, "minHeight": 560, "center": true, "visible": false }],
+    "windows": [
+      {
+        "label": "main",
+        "title": "dlazy",
+        "titleBarStyle": "Transparent",
+        "hiddenTitle": true,
+        "backgroundColor": "#f4f4f4",
+        "width": 1120,
+        "height": 780,
+        "minWidth": 680,
+        "minHeight": 560,
+        "center": true,
+        "visible": false
+      }
+    ],
     "security": { "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self'; img-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'" }
   },
   "bundle": { "active": true, "targets": "all", "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"] }

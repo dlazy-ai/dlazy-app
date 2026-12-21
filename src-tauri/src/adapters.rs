@@ -221,11 +221,6 @@ fn dotenv(raw: &str, updates: &[(&str, &str)], removed: &[&str]) -> String {
     format!("{}\n", kept.join("\n"))
 }
 
-/// The `.env` file Gemini CLI reads its connection from.
-pub fn gemini_env(home: &Path) -> PathBuf {
-    dir(home, "GEMINI_CLI_HOME", ".").join(".gemini/.env")
-}
-
 /// The folder OpenCode keeps its settings, instructions and skills in.
 pub fn opencode_dir(home: &Path) -> PathBuf {
     let folder = dir(home, "OPENCODE_CONFIG_DIR", ".");
@@ -352,36 +347,6 @@ impl Plan<'_> {
                 Ok(vec![toml(codex.join("config.toml"), |root| {
                     codex_config(root, &openai, key, forced, login, models)
                 })?])
-            }
-            "gemini" => {
-                let path = dir(home, "GEMINI_CLI_HOME", ".").join(".gemini");
-                Ok(vec![
-                    edit(gemini_env(home), |raw| {
-                        let mut values = vec![
-                            ("GOOGLE_GEMINI_BASE_URL", gemini.as_str()),
-                            ("GEMINI_API_KEY", key),
-                        ];
-                        // Other Google sign-in methods take priority over the API key.
-                        let mut removed = vec![
-                            "GOOGLE_API_KEY",
-                            "GOOGLE_GENAI_USE_VERTEXAI",
-                            "GOOGLE_GENAI_USE_GCA",
-                        ];
-                        match forced {
-                            Some(model) => values.push(("GEMINI_MODEL", model)),
-                            None => removed.push("GEMINI_MODEL"),
-                        }
-                        Ok(dotenv(raw, &values, &removed))
-                    })?,
-                    data(path.join("settings.json"), |root| {
-                        node(node(root, "security")?, "auth")?["selectedType"] =
-                            json!("gemini-api-key");
-                        if let Some(model) = forced {
-                            node(root, "model")?["name"] = json!(model);
-                        }
-                        Ok(())
-                    })?,
-                ])
             }
             "claude-desktop" => claude_desktop(home, &anthropic, key, models, forced),
             "opencode" => Ok(vec![data(opencode_config(home), |root| {
@@ -1045,7 +1010,6 @@ mod tests {
         if [
             "CLAUDE_CONFIG_DIR",
             "CODEX_HOME",
-            "GEMINI_CLI_HOME",
             "OPENCODE_CONFIG_DIR",
             "OPENCODE_CONFIG",
             "XDG_CONFIG_HOME",
